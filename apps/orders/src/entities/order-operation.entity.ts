@@ -1,9 +1,16 @@
-import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  PrimaryColumn,
+} from 'typeorm';
 
 export type OrderOperationKind = 'capture' | 'refund' | 'release';
 
 // One outstanding operation per order also fences conflicting commands.
 @Entity('order_operations')
+@Index('order_operations_next_attempt_id_idx', ['nextAttemptAt', 'id'])
 export class OrderOperationEntity {
   @PrimaryColumn({ type: 'varchar' })
   id!: string;

@@ -5,6 +5,8 @@ import {
   optionalIdSchema,
   orderActionPayloadSchema,
   type OrderActionPayload,
+  orderPagePayloadSchema,
+  type OrderPagePayload,
   ORDERS_PATTERNS,
   updateOrderStatusPayloadSchema,
   type UpdateOrderStatusPayload,
@@ -21,7 +23,11 @@ import {
   PayOrderCommand,
   UpdateOrderStatusCommand,
 } from './cqrs/commands.js';
-import { FindAllOrdersQuery, FindOneOrderQuery } from './cqrs/queries.js';
+import {
+  FindAllOrdersQuery,
+  FindOneOrderQuery,
+  FindOrdersPageQuery,
+} from './cqrs/queries.js';
 
 @Controller()
 export class OrdersController {
@@ -42,6 +48,13 @@ export class OrdersController {
   @MessagePattern(ORDERS_PATTERNS.FIND_ALL)
   findAll(@Payload({ schema: optionalIdSchema }) userId?: string) {
     return this.queryBus.execute(new FindAllOrdersQuery(userId));
+  }
+
+  @MessagePattern(ORDERS_PATTERNS.FIND_PAGE)
+  findPage(
+    @Payload({ schema: orderPagePayloadSchema }) payload: OrderPagePayload,
+  ) {
+    return this.queryBus.execute(new FindOrdersPageQuery(payload));
   }
 
   @MessagePattern(ORDERS_PATTERNS.FIND_ONE)

@@ -7,6 +7,7 @@ import {
   type Order,
   ORDER_EVENTS,
   type OrderPayment,
+  type OrderPage,
   ORDERS_PATTERNS,
   OrderStatus,
   type Product,
@@ -206,6 +207,11 @@ describe('Orders microservice (e2e)', () => {
 
     const all = await send<Order[]>(ORDERS_PATTERNS.FIND_ALL, USER);
     expect(all.map((o) => o.id)).toContain(order.id);
+
+    const page = await send<OrderPage>(ORDERS_PATTERNS.FIND_PAGE, {
+      userId: USER,
+    });
+    expect(page).toEqual({ items: [found], nextCursor: null });
 
     paypal.createOrder.mockResolvedValue(makePaypalOrder());
     const payment = await send<OrderPayment>(ORDERS_PATTERNS.PAY, {

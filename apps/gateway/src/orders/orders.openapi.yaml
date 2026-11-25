@@ -52,6 +52,47 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /orders/page:
+    get:
+      tags: [orders]
+      summary: List a page of the user's orders, newest first
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - in: query
+          name: cursor
+          description: The nextCursor from the previous page. Omit it for the first page.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page of orders for the authenticated user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+                  nextCursor:
+                    type: string
+                    nullable: true
+                    description: Null when there are no further results.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /orders/{id}:
     get:
       tags: [orders]

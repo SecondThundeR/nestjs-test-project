@@ -21,7 +21,11 @@ import {
   OrderPaidEvent,
   OrderStatusChangedEvent,
 } from './events.js';
-import { FindAllOrdersQuery, FindOneOrderQuery } from './queries.js';
+import {
+  FindAllOrdersQuery,
+  FindOneOrderQuery,
+  FindOrdersPageQuery,
+} from './queries.js';
 
 @CommandHandler(CreateOrderCommand)
 export class CreateOrderHandler implements ICommandHandler<CreateOrderCommand> {
@@ -111,6 +115,15 @@ export class FindAllOrdersHandler implements IQueryHandler<FindAllOrdersQuery> {
   }
 }
 
+@QueryHandler(FindOrdersPageQuery)
+export class FindOrdersPageHandler implements IQueryHandler<FindOrdersPageQuery> {
+  constructor(private readonly orders: OrdersService) {}
+
+  execute({ payload }: FindOrdersPageQuery) {
+    return this.orders.findPage(payload);
+  }
+}
+
 @QueryHandler(FindOneOrderQuery)
 export class FindOneOrderHandler implements IQueryHandler<FindOneOrderQuery> {
   constructor(private readonly orders: OrdersService) {}
@@ -128,5 +141,6 @@ export const ordersHandlers = [
   CapturePaymentHandler,
   CaptureByPaymentIdHandler,
   FindAllOrdersHandler,
+  FindOrdersPageHandler,
   FindOneOrderHandler,
 ];

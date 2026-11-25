@@ -17,6 +17,7 @@ import {
   type Cart,
   CART_PATTERNS,
   type CartItem,
+  orderPagePayloadSchema,
   OrderStatus,
   type Product,
   PRODUCT_PATTERNS,
@@ -244,6 +245,32 @@ describe('OrdersService', () => {
 
       await expect(service.findAll(USER)).resolves.toEqual([order]);
       await expect(service.findAll('someone-else')).resolves.toEqual([]);
+    });
+  });
+
+  describe('findPage', () => {
+    it('paginates only the owner orders across ties and sub-millisecond timestamps', async () => {
+      await database().query(
+        `INSERT INTO "orders" ("id", "userId", "shippingAddress", "createdAt")
+         VALUES ('a', $1, $2, '2026-06-15T10:00:00.123456Z'),
+                ('b', $1, $2, '2026-06-15T10:00:00.123456Z'),
+                ('z', $1, $2, '2026-06-15T10:00:00.123455Z'),
+                ('x', 'another-user', $2, '2026-06-15T10:00:00.123457Z')`,
+        [USER, ADDRESS],
+      );
+      const first = await service.findPage({ userId: USER, limit: 1 });
+      expect(first.items.map(({ id }) => id)).toEqual(['b']);
+      expect(first.nextCursor).toBe('2026-06-15T10:00:00.123456Z~b');
+
+      const last = await service.findPage(
+        orderPagePayloadSchema.parse({
+          userId: USER,
+          limit: 2,
+          cursor: first.nextCursor,
+        }),
+      );
+      expect(last.items.map(({ id }) => id)).toEqual(['a', 'z']);
+      expect(last.nextCursor).toBeNull();
     });
   });
 

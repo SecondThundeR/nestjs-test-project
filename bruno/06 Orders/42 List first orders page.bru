@@ -1,0 +1,31 @@
+meta {
+  name: List first orders page
+  type: http
+  seq: 42
+}
+
+get {
+  url: {{baseUrl}}/orders/page?limit=1
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{userToken}}
+}
+
+script:post-response {
+  const cursor = res.getStatus() === 200 ? res.getBody().nextCursor : null;
+  bru.setVar("ordersPageCursor", cursor ? encodeURIComponent(cursor) : "");
+}
+
+tests {
+  test("HTTP 200", function () { expect(res.getStatus()).to.equal(200); });
+  test("First page contains the newest order and a cursor", function () {
+    const page = res.getBody();
+    expect(page.items).to.have.lengthOf(1);
+    expect(page.items[0].id).to.equal(bru.getVar("paginationOrderId"));
+    expect(page.items[0].userId).to.equal(bru.getVar("userId"));
+    expect(page.nextCursor).to.be.a("string").and.not.equal("");
+  });
+}

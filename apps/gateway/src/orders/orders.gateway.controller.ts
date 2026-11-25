@@ -4,6 +4,10 @@ import {
   createOrderSchema,
   idSchema,
   type Order,
+  type OrderPage,
+  type OrderPageQuery,
+  orderPageQuerySchema,
+  orderPageSchema,
   orderPaymentSchema,
   orderSchema,
   type OrderPayment,
@@ -20,6 +24,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   SerializeOptions,
   UseGuards,
 } from '@nestjs/common';
@@ -54,6 +59,18 @@ export class OrdersGatewayController {
   @SerializeOptions({ schema: orderSchema })
   findAll(@CurrentUserId() userId: string) {
     return rpcSend<Order[]>(this.orders, ORDERS_PATTERNS.FIND_ALL, userId);
+  }
+
+  @Get('page')
+  @SerializeOptions({ schema: orderPageSchema })
+  findPage(
+    @CurrentUserId() userId: string,
+    @Query({ schema: orderPageQuerySchema }) query: OrderPageQuery,
+  ) {
+    return rpcSend<OrderPage>(this.orders, ORDERS_PATTERNS.FIND_PAGE, {
+      ...query,
+      userId,
+    });
   }
 
   @Get(':id')

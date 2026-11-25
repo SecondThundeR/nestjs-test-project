@@ -6,6 +6,7 @@ import { authConfig, SERVICE_NAMES } from '@app/config';
 import {
   type Order,
   type OrderPayment,
+  ORDERS_PATTERNS,
   OrderStatus,
   UserRole,
 } from '@app/domains';
@@ -128,6 +129,38 @@ describe('Orders API contract (Schema First)', () => {
 
     expect(res).toSatisfyApiSpec();
   });
+
+  it('GET /api/v1/orders/page validates and forwards pagination for the authenticated user', async () => {
+    const page = { items: [order], nextCursor: null };
+    const cursor = `2026-06-15T10:00:00.000001Z~${order.id}`;
+    orders.send.mockReturnValue(of(page));
+
+    const res = await http()
+      .get('/api/v1/orders/page')
+      .set('authorization', bearer)
+      .query({ limit: 2, cursor })
+      .expect(200);
+
+    expect(res).toSatisfyApiSpec();
+    expect(res.body).toEqual(page);
+    expect(orders.send).toHaveBeenCalledWith(ORDERS_PATTERNS.FIND_PAGE, {
+      userId: order.userId,
+      limit: 2,
+      cursor,
+    });
+  });
+
+  it.each([{ limit: 101 }, { cursor: 'invalid' }])(
+    'GET /api/v1/orders/page rejects invalid pagination %j',
+    async (query) => {
+      await http()
+        .get('/api/v1/orders/page')
+        .set('authorization', bearer)
+        .query(query)
+        .expect(400);
+      expect(orders.send).not.toHaveBeenCalled();
+    },
+  );
 
   it('GET /api/v1/orders/{id} satisfies the contract', async () => {
     orders.send.mockReturnValue(of(order));

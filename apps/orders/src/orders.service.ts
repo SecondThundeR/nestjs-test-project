@@ -10,6 +10,8 @@ import {
   CART_PATTERNS,
   CartItem,
   type OrderItem,
+  type OrderPage,
+  type OrderPagePayload,
   type OrderPayment,
   OrderStatus,
   type Product,
@@ -219,6 +221,39 @@ export class OrdersService {
       );
       return orders;
     });
+  }
+
+  async findPage({
+    userId,
+    limit,
+    cursor,
+  }: OrderPagePayload): Promise<OrderPage> {
+    const query = this.orders
+      .createQueryBuilder('orders')
+      .where('orders."userId" = :userId', { userId })
+      // JavaScript dates truncate PostgreSQL timestamps to milliseconds.
+      .addSelect(
+        `to_char(orders."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '~' || orders.id`,
+        'page_cursor',
+      )
+      .orderBy('orders.createdAt', 'DESC')
+      .addOrderBy('orders.id', 'DESC')
+      .limit(limit + 1);
+
+    if (cursor) {
+      query.andWhere(
+        '(orders."createdAt", orders.id) < (CAST(:createdAt AS timestamptz), :id)',
+        cursor,
+      );
+    }
+
+    const { entities, raw } = await query.getRawAndEntities<{
+      page_cursor: string;
+    }>();
+    return {
+      items: entities.slice(0, limit),
+      nextCursor: entities.length > limit ? raw[limit - 1].page_cursor : null,
+    };
   }
 
   async findOne(id: string, userId?: string): Promise<OrderEntity> {

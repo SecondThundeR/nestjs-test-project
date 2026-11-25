@@ -1,0 +1,26 @@
+meta {
+  name: List next orders page
+  type: http
+  seq: 43
+}
+
+get {
+  url: {{baseUrl}}/orders/page?limit=1&cursor={{ordersPageCursor}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{userToken}}
+}
+
+tests {
+  test("HTTP 200", function () { expect(res.getStatus()).to.equal(200); });
+  test("Next page contains the earlier order and ends the list", function () {
+    const page = res.getBody();
+    expect(page.items).to.have.lengthOf(1);
+    expect(page.items[0].id).to.equal(bru.getVar("orderId"));
+    expect(page.items[0].userId).to.equal(bru.getVar("userId"));
+    expect(page.nextCursor).to.equal(null);
+  });
+}

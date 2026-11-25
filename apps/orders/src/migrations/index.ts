@@ -1,4 +1,5 @@
 import { AddOrderOperations1793620800000 } from './1793620800000-AddOrderOperations.js';
+import { AddOrderQueryIndexes1793707200000 } from './1793707200000-AddOrderQueryIndexes.js';
 import { AddStockIntents1793534400000 } from './1793534400000-AddStockIntents.js';
 import type { DataSourceOptions } from 'typeorm';
 
@@ -12,4 +13,5 @@ export const ordersMigrations: NonNullable<DataSourceOptions['migrations']> = [
   AddOrderCaptureId1781568000000,
   AddStockIntents1793534400000,
   AddOrderOperations1793620800000,
+  AddOrderQueryIndexes1793707200000,
 ];

@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
@@ -17,6 +18,10 @@ import {
 } from '../../../../libs/domains/src/index.js';
 
 @Entity('orders')
+@Index('orders_user_created_id_idx', ['userId', 'createdAt', 'id'])
+@Index('orders_payment_id_idx', ['paymentId'], {
+  where: '"paymentId" IS NOT NULL',
+})
 export class OrderEntity implements Order {
   @PrimaryColumn({ type: 'varchar' })
   id!: string;
