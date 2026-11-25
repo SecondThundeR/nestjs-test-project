@@ -164,6 +164,32 @@ it('uses the configured SQL connection and migration settings for both entry poi
   );
 });
 
+it('adds the Orders replica to runtime options while keeping migration and default reads on the primary', () => {
+  setEnv({
+    ORDERS_DB_HOST: 'orders-db',
+    ORDERS_DB_PORT: '5534',
+    ORDERS_DB_REPLICA_HOST: 'orders-replica',
+    ORDERS_DB_REPLICA_PORT: '5537',
+  });
+
+  expect(buildDatabaseOptions('ORDERS', [])).toMatchObject({
+    replication: {
+      defaultMode: 'master',
+      master: { host: 'orders-db', port: 5534 },
+      slaves: [{ host: 'orders-replica', port: 5537 }],
+    },
+  });
+  expect(buildDataSourceOptions('ORDERS', [])).not.toHaveProperty(
+    'replication',
+  );
+  expect(buildDatabaseOptions('PRODUCTS', [])).not.toHaveProperty(
+    'replication',
+  );
+
+  vi.stubEnv('ORDERS_DB_REPLICA_HOST', undefined);
+  expect(buildDatabaseOptions('ORDERS', [])).not.toHaveProperty('replication');
+});
+
 it('preserves numeric values, timestamps and nulls through the database transformers', () => {
   const timestamp = '2026-01-01T00:00:00.000Z';
   expect(numericTransformer.to(12.3)).toBe(12.3);

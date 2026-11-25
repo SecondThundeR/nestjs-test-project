@@ -65,6 +65,8 @@ services:
       DB_MIGRATIONS_RUN: 'true'
       ORDERS_DB_HOST: orders-db
       ORDERS_DB_PORT: 5432
+      ORDERS_DB_REPLICA_HOST: orders-db-replica
+      ORDERS_DB_REPLICA_PORT: 5432
       PRODUCTS_HOST: products
       CART_HOST: cart
       REDIS_HOST: cache
@@ -73,6 +75,8 @@ services:
       KAFKAJS_NO_PARTITIONER_WARNING: 1
     depends_on:
       orders-db:
+        condition: service_healthy
+      orders-db-replica:
         condition: service_healthy
       cache:
         condition: service_healthy
@@ -209,6 +213,14 @@ services:
 
   orders-db:
     image: postgres:19.0-alpine
+    command:
+      [
+        'postgres',
+        '-c',
+        'hba_file=/etc/orders-pg_hba.conf',
+        '-c',
+        'wal_keep_size=256MB',
+      ]
     environment:
       POSTGRES_USER: ${ORDERS_DB_USERNAME:-postgres}
       POSTGRES_PASSWORD: ${ORDERS_DB_PASSWORD:-postgres}
@@ -217,6 +229,7 @@ services:
       - '${ORDERS_DB_PORT:-5534}:5432'
     volumes:
       - orders-db-data-pg19:/var/lib/postgresql
+      - ./docker/orders-postgres/pg_hba.conf:/etc/orders-pg_hba.conf:ro
     healthcheck:
       test:
         [
@@ -226,6 +239,34 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  orders-db-replica:
+    image: postgres:19.0-alpine
+    entrypoint: ['sh', '/usr/local/bin/start-orders-replica']
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${ORDERS_DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${ORDERS_DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${ORDERS_DB_NAME:-orders}
+      ORDERS_DB_REPLICATION_PASSWORD: ${ORDERS_DB_REPLICATION_PASSWORD:-orders-replication-local}
+    ports:
+      - '127.0.0.1:${ORDERS_DB_REPLICA_PORT:-5537}:5432'
+    volumes:
+      - orders-db-replica-data-pg19:/var/lib/postgresql
+      - ./docker/orders-postgres/start-replica.sh:/usr/local/bin/start-orders-replica:ro
+    depends_on:
+      orders-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          psql -XAt -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+          -c "SELECT pg_is_in_recovery() AND EXISTS (SELECT FROM pg_stat_wal_receiver WHERE status = 'streaming')"
+          | grep -qx t
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   users-db:
     image: postgres:19.0-alpine
@@ -273,5 +314,6 @@ volumes:
   cache-data:
   cart-mongodb-data:
   orders-db-data-pg19:
+  orders-db-replica-data-pg19:
   users-db-data-pg19:
   auth-db-data-pg19:

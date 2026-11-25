@@ -59,6 +59,8 @@ export const environmentSchema = z.object({
   ORDERS_DB_USERNAME: optionalNonEmptyString,
   ORDERS_DB_PASSWORD: optionalNonEmptyString,
   ORDERS_DB_NAME: optionalNonEmptyString,
+  ORDERS_DB_REPLICA_HOST: optionalNonEmptyString,
+  ORDERS_DB_REPLICA_PORT: optionalPort,
   USERS_DB_HOST: optionalNonEmptyString,
   USERS_DB_PORT: optionalPort,
   USERS_DB_USERNAME: optionalNonEmptyString,

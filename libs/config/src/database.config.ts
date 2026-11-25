@@ -9,12 +9,18 @@ function connectionParams(service: ServiceKey) {
   const prefix = `${service}_DB`;
 
   return {
-    type: 'postgres' as const,
     host: process.env[`${prefix}_HOST`] ?? '127.0.0.1',
     port: Number(process.env[`${prefix}_PORT`] ?? 5432),
     username: process.env[`${prefix}_USERNAME`] ?? 'postgres',
     password: process.env[`${prefix}_PASSWORD`] ?? 'postgres',
     database: process.env[`${prefix}_NAME`] ?? service.toLowerCase(),
+  };
+}
+
+function baseOptions(service: ServiceKey) {
+  return {
+    type: 'postgres' as const,
+    ...connectionParams(service),
     migrationsTableName: 'migrations',
     synchronize: process.env.DB_SYNCHRONIZE === 'true',
     migrationsRun: process.env.DB_MIGRATIONS_RUN === 'true',
@@ -26,7 +32,25 @@ export function buildDatabaseOptions(
   entities: TypeOrmModuleOptions['entities'],
   migrations: Migrations = [],
 ): TypeOrmModuleOptions {
-  return { ...connectionParams(service), entities, migrations };
+  const options = { ...baseOptions(service), entities, migrations };
+  const replicaHost = process.env.ORDERS_DB_REPLICA_HOST;
+  if (service !== 'ORDERS' || !replicaHost) return options;
+
+  const master = connectionParams(service);
+  return {
+    ...options,
+    replication: {
+      defaultMode: 'master',
+      master,
+      slaves: [
+        {
+          ...master,
+          host: replicaHost,
+          port: Number(process.env.ORDERS_DB_REPLICA_PORT ?? 5432),
+        },
+      ],
+    },
+  };
 }
 
 export function buildDataSourceOptions(
@@ -34,7 +58,7 @@ export function buildDataSourceOptions(
   entities: DataSourceOptions['entities'],
   migrations: Migrations = [],
 ): DataSourceOptions {
-  return { ...connectionParams(service), entities, migrations };
+  return { ...baseOptions(service), entities, migrations };
 }
 
 export const numericTransformer = {

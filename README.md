@@ -102,6 +102,32 @@ pnpm run start:dev        # все сервисы через concurrently (synch
 - Schema First docs: `http://localhost:3000/api/docs/orders`
 - Healthcheck: `http://localhost:3000/api/v1/health`
 
+### Реплика Orders
+
+`docker compose up -d --wait orders-db orders-db-replica` запускает primary и
+асинхронную read-only реплику PostgreSQL. При первом запуске реплика делает
+базовую копию primary в отдельный том и затем получает изменения по WAL.
+Docker направляет `GET /api/v1/orders/page` на реплику. Остальные запросы
+Orders используют primary, включая оплату, восстановление операций и миграции.
+Недавняя запись может появиться в постраничном списке с задержкой.
+
+При запуске Orders вне Docker укажите `ORDERS_DB_REPLICA_HOST=127.0.0.1` и
+`ORDERS_DB_REPLICA_PORT=5537`, чтобы подключить Compose-реплику. Без
+`ORDERS_DB_REPLICA_HOST` постраничный список также читается с primary.
+`ORDERS_DB_REPLICATION_PASSWORD` задаёт пароль выделенной роли, которая
+передаёт WAL. Значение по умолчанию предназначено для локального Compose.
+
+Проверка состояния репликации с primary:
+
+```bash
+docker compose exec orders-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT application_name, state, sync_state, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS lag_bytes FROM pg_stat_replication"'
+```
+
+Ожидаемое состояние — `streaming` с режимом `async`. Автоматическое
+переключение primary в этой конфигурации отсутствует. Для догоняющей реплики
+primary сохраняет как минимум 256 МБ WAL. Если нужные сегменты уже удалены,
+реплике понадобится новая базовая копия.
+
 ## Основные эндпоинты
 
 | Метод/путь                                                        | Доступ                            | Описание             |
