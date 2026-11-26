@@ -26,8 +26,26 @@ import { StockIntentEntity } from './entities/stock-intent.entity.js';
 import { OrderEntity } from './entities/order.entity.js';
 import { ordersMigrations } from './migrations/index.js';
 import { OrdersController } from './orders.controller.js';
+import { ORDERS_SHARD_1_CONNECTION } from './orders-sharding.js';
 import { OrdersService } from './orders.service.js';
 import { PaypalService } from './paypal/paypal.service.js';
+
+const orderEntities = [OrderEntity, StockIntentEntity, OrderOperationEntity];
+
+const secondShard = process.env.ORDERS_SHARD_1_DB_HOST
+  ? [
+      TypeOrmModule.forRootAsync({
+        name: ORDERS_SHARD_1_CONNECTION,
+        useFactory: () =>
+          buildDatabaseOptions(
+            'ORDERS_SHARD_1',
+            orderEntities,
+            ordersMigrations,
+          ),
+      }),
+      TypeOrmModule.forFeature([OrderEntity], ORDERS_SHARD_1_CONNECTION),
+    ]
+  : [];
 
 @Module({
   imports: [
@@ -48,13 +66,10 @@ import { PaypalService } from './paypal/paypal.service.js';
     }),
     TypeOrmModule.forRootAsync({
       useFactory: () =>
-        buildDatabaseOptions(
-          'ORDERS',
-          [OrderEntity, StockIntentEntity, OrderOperationEntity],
-          ordersMigrations,
-        ),
+        buildDatabaseOptions('ORDERS', orderEntities, ordersMigrations),
     }),
     TypeOrmModule.forFeature([OrderEntity]),
+    ...secondShard,
     ClientsModule.registerAsync([
       {
         name: SERVICE_NAMES.PRODUCTS,

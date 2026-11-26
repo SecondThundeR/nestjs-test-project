@@ -1,7 +1,6 @@
 import { EventBus } from '@nestjs/cqrs';
 import { OrderPaidEvent, OrderCancelledEvent } from './cqrs/events.js';
 import { OrderOperationEntity } from './entities/order-operation.entity.js';
-import { randomUUID } from 'node:crypto';
 
 import { CacheService } from '@app/cache';
 import { SERVICE_NAMES } from '@app/config';
@@ -28,6 +27,12 @@ import { LessThanOrEqual, Repository } from 'typeorm';
 
 import { StockIntentEntity } from './entities/stock-intent.entity.js';
 import { OrderEntity } from './entities/order.entity.js';
+import {
+  createOrderId,
+  isShardOneOrderId,
+  ORDERS_SHARD_1_CONNECTION,
+  prefersShardOne,
+} from './orders-sharding.js';
 import { cancellationOperation } from './cancellation-operation.js';
 import {
   PAYPAL_ALREADY_REFUNDED_STATUS,
@@ -73,7 +78,31 @@ export class OrdersService {
     private readonly cache: CacheService,
     private readonly paypal: PaypalService,
     @Optional() private readonly eventBus?: EventBus,
+    @Optional()
+    @InjectRepository(OrderEntity, ORDERS_SHARD_1_CONNECTION)
+    private readonly shardOne?: Repository<OrderEntity>,
   ) {}
+
+  private get shards(): Repository<OrderEntity>[] {
+    return this.shardOne ? [this.orders, this.shardOne] : [this.orders];
+  }
+
+  private async ordersForUser(
+    userId: string,
+  ): Promise<Repository<OrderEntity>> {
+    if (!this.shardOne || !prefersShardOne(userId)) return this.orders;
+    // Keep existing buyers on their current shard. Use primary for placement.
+    return (await this.orders.existsBy({ userId }))
+      ? this.orders
+      : this.shardOne;
+  }
+
+  private ordersForId(id: string): Repository<OrderEntity> {
+    if (!isShardOneOrderId(id)) return this.orders;
+    if (!this.shardOne)
+      throw RpcErrors.badGateway('Order shard is unavailable');
+    return this.shardOne;
+  }
 
   async create(userId: string, shippingAddress: string): Promise<OrderEntity> {
     this.logger.log(`Creating order for user ${userId}`);
@@ -105,14 +134,15 @@ export class OrdersService {
       `Reserving stock for ${items.length} product(s) on user ${userId}'s order`,
     );
 
-    const id = randomUUID();
+    const repository = await this.ordersForUser(userId);
+    const id = createOrderId(repository === this.shardOne);
     const total = items.reduce((sum, { subtotal }) => sum + subtotal, 0);
     let order: OrderEntity;
     // Persist recovery work BEFORE contacting Products. The row lock fences
     // recovery against an in-flight creator, including across Orders replicas.
-    await this.orders.manager.getRepository(StockIntentEntity).insert({ id });
+    await repository.manager.getRepository(StockIntentEntity).insert({ id });
     try {
-      order = await this.orders.manager.transaction(async (manager) => {
+      order = await repository.manager.transaction(async (manager) => {
         const intents = manager.getRepository(StockIntentEntity);
         await intents.findOneOrFail({
           where: { id },
@@ -175,8 +205,16 @@ export class OrdersService {
 
   @Cron('*/30 * * * * *', { waitForCompletion: true })
   async recoverStock(): Promise<void> {
+    await Promise.all(
+      this.shards.map((repository) => this.recoverShardStock(repository)),
+    );
+  }
+
+  private async recoverShardStock(
+    repository: Repository<OrderEntity>,
+  ): Promise<void> {
     try {
-      const intents = await this.orders.manager
+      const intents = await repository.manager
         .getRepository(StockIntentEntity)
         .find({ order: { createdAt: 'ASC', id: 'ASC' }, take: 100 });
       for (const intent of intents) {
@@ -194,7 +232,7 @@ export class OrdersService {
   }
 
   private async recoverStockIntent(id: string): Promise<void> {
-    await this.orders.manager.transaction(async (manager) => {
+    await this.ordersForId(id).manager.transaction(async (manager) => {
       const intents = manager.getRepository(StockIntentEntity);
       const intent = await intents.findOne({
         where: { id },
@@ -213,9 +251,13 @@ export class OrdersService {
     const key = userId ? userOrdersCacheKey(userId) : ALL_ORDERS_CACHE_KEY;
 
     return this.cache.wrap(key, async () => {
-      const orders = await this.orders.find({
-        where: userId ? { userId } : {},
-      });
+      const orders = userId
+        ? await (await this.ordersForUser(userId)).find({ where: { userId } })
+        : (
+            await Promise.all(
+              this.shards.map((repository) => repository.find()),
+            )
+          ).flat();
       this.logger.debug(
         `Listing ${orders.length} order(s)${userId ? ` for user ${userId}` : ''}`,
       );
@@ -228,9 +270,10 @@ export class OrdersService {
     limit,
     cursor,
   }: OrderPagePayload): Promise<OrderPage> {
-    const runner = this.orders.manager.connection.createQueryRunner('slave');
+    const repository = await this.ordersForUser(userId);
+    const runner = repository.manager.connection.createQueryRunner('slave');
     try {
-      const query = this.orders
+      const query = repository
         .createQueryBuilder('orders', runner)
         .where('orders."userId" = :userId', { userId })
         // JavaScript dates truncate PostgreSQL timestamps to milliseconds.
@@ -263,7 +306,7 @@ export class OrdersService {
 
   async findOne(id: string, userId?: string): Promise<OrderEntity> {
     const order = await this.cache.wrap(orderCacheKey(id), async () => {
-      const found = await this.orders.findOneBy({ id });
+      const found = await this.ordersForId(id).findOneBy({ id });
       if (!found) {
         this.logger.warn(`Order ${id} not found`);
         throw RpcErrors.notFound(`Order ${id} not found`);
@@ -366,11 +409,23 @@ export class OrdersService {
 
     await this.startOperation(id, 'capture', userId);
     await this.processOperation(id);
-    return this.orders.findOneByOrFail({ id });
+    return this.ordersForId(id).findOneByOrFail({ id });
   }
 
   async captureByPaymentId(paymentId: string): Promise<OrderEntity> {
-    const order = await this.orders.findOneBy({ paymentId });
+    const matches = (
+      await Promise.all(
+        this.shards.map((repository) =>
+          repository.find({
+            where: { paymentId },
+            take: 2,
+          }),
+        ),
+      )
+    ).flat();
+    if (matches.length > 1)
+      throw RpcErrors.conflict('Payment matches more than one order');
+    const [order] = matches;
     if (!order) {
       this.logger.warn(`No order found for PayPal payment ${paymentId}`);
       throw RpcErrors.notFound(`No order found for payment ${paymentId}`);
@@ -386,7 +441,7 @@ export class OrdersService {
     // Refund and stock release are separate durable steps.
     await this.processOperation(id);
     await this.processOperation(id);
-    return this.orders.findOneByOrFail({ id });
+    return this.ordersForId(id).findOneByOrFail({ id });
   }
 
   private async startOperation(
@@ -394,50 +449,62 @@ export class OrdersService {
     action: 'capture' | 'cancel',
     userId?: string,
   ): Promise<void> {
-    const order = await this.orders.manager.transaction(async (manager) => {
-      const orders = manager.getRepository(OrderEntity);
-      const order = await orders.findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!order || (userId !== undefined && order.userId !== userId)) {
-        throw RpcErrors.notFound(`Order ${id} not found`);
-      }
-      const operations = manager.getRepository(OrderOperationEntity);
-      const existing = await operations.findOneBy({ id });
-      if (existing) {
-        const same =
-          action === 'capture'
-            ? existing.kind === 'capture'
-            : existing.kind === 'refund' || existing.kind === 'release';
-        if (!same)
-          throw RpcErrors.conflict('Another order operation is pending');
+    const order = await this.ordersForId(id).manager.transaction(
+      async (manager) => {
+        const orders = manager.getRepository(OrderEntity);
+        const order = await orders.findOne({
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!order || (userId !== undefined && order.userId !== userId)) {
+          throw RpcErrors.notFound(`Order ${id} not found`);
+        }
+        const operations = manager.getRepository(OrderOperationEntity);
+        const existing = await operations.findOneBy({ id });
+        if (existing) {
+          const same =
+            action === 'capture'
+              ? existing.kind === 'capture'
+              : existing.kind === 'refund' || existing.kind === 'release';
+          if (!same)
+            throw RpcErrors.conflict('Another order operation is pending');
+          return order;
+        }
+        if (action === 'capture') {
+          if (order.status === OrderStatus.PAID) return order;
+          if (order.status !== OrderStatus.PENDING || !order.paymentId) {
+            throw RpcErrors.badRequest(
+              'Order is not pending or has no payment',
+            );
+          }
+          await operations.insert({ id, kind: 'capture' });
+        } else {
+          const kind = cancellationOperation(order);
+          if (kind === 'release') {
+            // Status and the release job commit together.
+            await orders.update(id, { status: OrderStatus.CANCELLED });
+            order.status = OrderStatus.CANCELLED;
+          }
+          await operations.insert({ id, kind });
+        }
         return order;
-      }
-      if (action === 'capture') {
-        if (order.status === OrderStatus.PAID) return order;
-        if (order.status !== OrderStatus.PENDING || !order.paymentId) {
-          throw RpcErrors.badRequest('Order is not pending or has no payment');
-        }
-        await operations.insert({ id, kind: 'capture' });
-      } else {
-        const kind = cancellationOperation(order);
-        if (kind === 'release') {
-          // Status and the release job commit together.
-          await orders.update(id, { status: OrderStatus.CANCELLED });
-          order.status = OrderStatus.CANCELLED;
-        }
-        await operations.insert({ id, kind });
-      }
-      return order;
-    });
+      },
+    );
     await this.invalidate(order);
   }
 
   @Cron('*/30 * * * * *', { waitForCompletion: true })
   async recoverOperations(): Promise<void> {
+    await Promise.all(
+      this.shards.map((repository) => this.recoverShardOperations(repository)),
+    );
+  }
+
+  private async recoverShardOperations(
+    repository: Repository<OrderEntity>,
+  ): Promise<void> {
     try {
-      const operations = await this.orders.manager
+      const operations = await repository.manager
         .getRepository(OrderOperationEntity)
         .find({
           where: { nextAttemptAt: LessThanOrEqual(new Date()) },
@@ -447,7 +514,7 @@ export class OrdersService {
       for (const operation of operations) {
         try {
           await this.processOperation(operation.id);
-          const order = await this.orders.findOneByOrFail({ id: operation.id });
+          const order = await repository.findOneByOrFail({ id: operation.id });
           if (
             operation.kind === 'capture' &&
             order.status === OrderStatus.PAID
@@ -457,7 +524,7 @@ export class OrdersService {
             this.eventBus?.publish(new OrderCancelledEvent(order));
           }
         } catch (error) {
-          await this.orders.manager
+          await repository.manager
             .getRepository(OrderOperationEntity)
             .update(operation.id, {
               nextAttemptAt: new Date(Date.now() + 30_000),
@@ -473,43 +540,45 @@ export class OrdersService {
   }
 
   private async processOperation(id: string): Promise<void> {
-    const updated = await this.orders.manager.transaction(async (manager) => {
-      // All writers lock orders first. Holding this lock fences workers across
-      // replicas; the previously committed job survives any external-call failure.
-      const orders = manager.getRepository(OrderEntity);
-      const order = await orders.findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!order) throw RpcErrors.notFound(`Order ${id} not found`);
-      const operations = manager.getRepository(OrderOperationEntity);
-      const operation = await operations.findOneBy({ id });
-      if (!operation) return order;
-      if (operation.kind === 'capture') {
-        const payment = await this.paypal.captureOrder(order.paymentId!);
-        if (payment.status !== PAYPAL_COMPLETED_STATUS) {
-          throw RpcErrors.badRequest(
-            `PayPal payment is not completed: ${payment.status}`,
-          );
-        }
-        await orders.update(id, {
-          status: OrderStatus.PAID,
-          captureId: payment.captureId,
+    const updated = await this.ordersForId(id).manager.transaction(
+      async (manager) => {
+        // All writers lock orders first. Holding this lock fences workers across
+        // replicas; the previously committed job survives any external-call failure.
+        const orders = manager.getRepository(OrderEntity);
+        const order = await orders.findOne({
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
         });
-        order.status = OrderStatus.PAID;
-        order.captureId = payment.captureId;
-        await operations.delete(id);
-      } else if (operation.kind === 'refund') {
-        await this.refundPayment(order);
-        await orders.update(id, { status: OrderStatus.CANCELLED });
-        order.status = OrderStatus.CANCELLED;
-        await operations.update(id, { kind: 'release' });
-      } else {
-        await this.releaseStock(id, order.items);
-        await operations.delete(id);
-      }
-      return order;
-    });
+        if (!order) throw RpcErrors.notFound(`Order ${id} not found`);
+        const operations = manager.getRepository(OrderOperationEntity);
+        const operation = await operations.findOneBy({ id });
+        if (!operation) return order;
+        if (operation.kind === 'capture') {
+          const payment = await this.paypal.captureOrder(order.paymentId!);
+          if (payment.status !== PAYPAL_COMPLETED_STATUS) {
+            throw RpcErrors.badRequest(
+              `PayPal payment is not completed: ${payment.status}`,
+            );
+          }
+          await orders.update(id, {
+            status: OrderStatus.PAID,
+            captureId: payment.captureId,
+          });
+          order.status = OrderStatus.PAID;
+          order.captureId = payment.captureId;
+          await operations.delete(id);
+        } else if (operation.kind === 'refund') {
+          await this.refundPayment(order);
+          await orders.update(id, { status: OrderStatus.CANCELLED });
+          order.status = OrderStatus.CANCELLED;
+          await operations.update(id, { kind: 'release' });
+        } else {
+          await this.releaseStock(id, order.items);
+          await operations.delete(id);
+        }
+        return order;
+      },
+    );
     await this.invalidate(updated);
   }
 
@@ -543,20 +612,24 @@ export class OrdersService {
     from: OrderStatus,
     patch: Partial<OrderEntity>,
   ): Promise<OrderEntity | null> {
-    const updated = await this.orders.manager.transaction(async (manager) => {
-      const orders = manager.getRepository(OrderEntity);
-      const order = await orders.findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!order) throw RpcErrors.notFound(`Order ${id} not found`);
-      if (order.status !== from) return null;
-      if (await manager.getRepository(OrderOperationEntity).existsBy({ id })) {
-        throw RpcErrors.conflict('Another order operation is pending');
-      }
-      await orders.update(id, patch);
-      return orders.findOneByOrFail({ id });
-    });
+    const updated = await this.ordersForId(id).manager.transaction(
+      async (manager) => {
+        const orders = manager.getRepository(OrderEntity);
+        const order = await orders.findOne({
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!order) throw RpcErrors.notFound(`Order ${id} not found`);
+        if (order.status !== from) return null;
+        if (
+          await manager.getRepository(OrderOperationEntity).existsBy({ id })
+        ) {
+          throw RpcErrors.conflict('Another order operation is pending');
+        }
+        await orders.update(id, patch);
+        return orders.findOneByOrFail({ id });
+      },
+    );
     if (!updated) return null;
 
     await this.invalidate(updated);

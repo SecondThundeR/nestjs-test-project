@@ -67,6 +67,13 @@ services:
       ORDERS_DB_PORT: 5432
       ORDERS_DB_REPLICA_HOST: orders-db-replica
       ORDERS_DB_REPLICA_PORT: 5432
+      ORDERS_SHARD_1_DB_HOST: orders-db-shard-1
+      ORDERS_SHARD_1_DB_PORT: 5432
+      ORDERS_SHARD_1_DB_USERNAME: ${ORDERS_DB_USERNAME:-postgres}
+      ORDERS_SHARD_1_DB_PASSWORD: ${ORDERS_DB_PASSWORD:-postgres}
+      ORDERS_SHARD_1_DB_NAME: ${ORDERS_DB_NAME:-orders}
+      ORDERS_SHARD_1_DB_REPLICA_HOST: orders-db-shard-1-replica
+      ORDERS_SHARD_1_DB_REPLICA_PORT: 5432
       PRODUCTS_HOST: products
       CART_HOST: cart
       REDIS_HOST: cache
@@ -77,6 +84,8 @@ services:
       orders-db:
         condition: service_healthy
       orders-db-replica:
+        condition: service_healthy
+      orders-db-shard-1-replica:
         condition: service_healthy
       cache:
         condition: service_healthy
@@ -211,7 +220,7 @@ services:
       timeout: 5s
       retries: 10
 
-  orders-db:
+  orders-db: &orders-primary
     image: postgres:19.0-alpine
     command:
       [
@@ -240,14 +249,15 @@ services:
       timeout: 5s
       retries: 5
 
-  orders-db-replica:
+  orders-db-replica: &orders-replica
     image: postgres:19.0-alpine
     entrypoint: ['sh', '/usr/local/bin/start-orders-replica']
     restart: unless-stopped
-    environment:
+    environment: &orders-replica-environment
       POSTGRES_USER: ${ORDERS_DB_USERNAME:-postgres}
       POSTGRES_PASSWORD: ${ORDERS_DB_PASSWORD:-postgres}
       POSTGRES_DB: ${ORDERS_DB_NAME:-orders}
+      ORDERS_DB_PRIMARY_HOST: orders-db
       ORDERS_DB_REPLICATION_PASSWORD: ${ORDERS_DB_REPLICATION_PASSWORD:-orders-replication-local}
     ports:
       - '127.0.0.1:${ORDERS_DB_REPLICA_PORT:-5537}:5432'
@@ -267,6 +277,28 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  orders-db-shard-1:
+    <<: *orders-primary
+    ports:
+      - '127.0.0.1:${ORDERS_SHARD_1_DB_PORT:-5538}:5432'
+    volumes:
+      - orders-db-shard-1-data-pg19:/var/lib/postgresql
+      - ./docker/orders-postgres/pg_hba.conf:/etc/orders-pg_hba.conf:ro
+
+  orders-db-shard-1-replica:
+    <<: *orders-replica
+    environment:
+      <<: *orders-replica-environment
+      ORDERS_DB_PRIMARY_HOST: orders-db-shard-1
+    ports:
+      - '127.0.0.1:${ORDERS_SHARD_1_DB_REPLICA_PORT:-5539}:5432'
+    volumes:
+      - orders-db-shard-1-replica-data-pg19:/var/lib/postgresql
+      - ./docker/orders-postgres/start-replica.sh:/usr/local/bin/start-orders-replica:ro
+    depends_on:
+      orders-db-shard-1:
+        condition: service_healthy
 
   users-db:
     image: postgres:19.0-alpine
@@ -315,5 +347,7 @@ volumes:
   cart-mongodb-data:
   orders-db-data-pg19:
   orders-db-replica-data-pg19:
+  orders-db-shard-1-data-pg19:
+  orders-db-shard-1-replica-data-pg19:
   users-db-data-pg19:
   auth-db-data-pg19:

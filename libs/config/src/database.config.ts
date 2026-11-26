@@ -1,7 +1,7 @@
 import type { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import type { DataSourceOptions } from 'typeorm';
 
-type ServiceKey = 'PRODUCTS' | 'ORDERS' | 'USERS' | 'AUTH';
+type ServiceKey = 'PRODUCTS' | 'ORDERS' | 'USERS' | 'AUTH' | 'ORDERS_SHARD_1';
 
 type Migrations = NonNullable<DataSourceOptions['migrations']>;
 
@@ -13,7 +13,9 @@ function connectionParams(service: ServiceKey) {
     port: Number(process.env[`${prefix}_PORT`] ?? 5432),
     username: process.env[`${prefix}_USERNAME`] ?? 'postgres',
     password: process.env[`${prefix}_PASSWORD`] ?? 'postgres',
-    database: process.env[`${prefix}_NAME`] ?? service.toLowerCase(),
+    database:
+      process.env[`${prefix}_NAME`] ??
+      (service === 'ORDERS_SHARD_1' ? 'orders' : service.toLowerCase()),
   };
 }
 
@@ -33,8 +35,9 @@ export function buildDatabaseOptions(
   migrations: Migrations = [],
 ): TypeOrmModuleOptions {
   const options = { ...baseOptions(service), entities, migrations };
-  const replicaHost = process.env.ORDERS_DB_REPLICA_HOST;
-  if (service !== 'ORDERS' || !replicaHost) return options;
+  const replicaHost = process.env[`${service}_DB_REPLICA_HOST`];
+  if (!replicaHost || (service !== 'ORDERS' && service !== 'ORDERS_SHARD_1'))
+    return options;
 
   const master = connectionParams(service);
   return {
@@ -46,7 +49,7 @@ export function buildDatabaseOptions(
         {
           ...master,
           host: replicaHost,
-          port: Number(process.env.ORDERS_DB_REPLICA_PORT ?? 5432),
+          port: Number(process.env[`${service}_DB_REPLICA_PORT`] ?? 5432),
         },
       ],
     },

@@ -37,6 +37,9 @@ services:
     ports: !override ['127.0.0.1::5432']
   orders-db: &internal
     ports: !reset []
+  orders-db-replica: *internal
+  orders-db-shard-1: *internal
+  orders-db-shard-1-replica: *internal
   users-db: *internal
   auth-db: *internal
   cart-mongodb: *internal
