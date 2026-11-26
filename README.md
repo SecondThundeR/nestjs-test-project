@@ -314,6 +314,10 @@ socket.addEventListener('message', ({ data }) => {
 `ready` перечитайте данные через REST. События, пропущенные между подключениями,
 не воспроизводятся.
 
+## AWS
+
+[Подготовка EC2 и выкладка из GHCR](deploy/aws/README.md). Workflow выкладки запускается вручную.
+
 ## Bruno
 
 Полная инструкция по API-сценариям: [bruno/README.md](bruno/README.md).

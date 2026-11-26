@@ -18,3 +18,5 @@ pnpm-debug.log*
 bruno
 bruno-paypal
 bruno-sse
+bruno-websocket
+deploy

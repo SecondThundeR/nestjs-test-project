@@ -37,19 +37,7 @@ trap 'exit 143' TERM
 docker build --tag "$E2E_IMAGE" .
 "${compose[@]}" up --detach --no-build --wait --wait-timeout 180 kafka
 # A fresh broker must elect leaders before the Nest consumers subscribe.
-"${compose[@]}" run --rm --no-deps -T gateway node --input-type=module <<'JS'
-import kafka from 'kafkajs';
-import { CART_EVENTS, ORDER_EVENTS } from './dist/typeorm/libs/domains/src/index.js';
-const brokers = process.env.KAFKA_BROKERS.split(',');
-const admin = new kafka.Kafka({ brokers }).admin();
-await admin.connect();
-try {
-  const topics = [...Object.values(CART_EVENTS), ...Object.values(ORDER_EVENTS)];
-  await admin.createTopics({ waitForLeaders: true, topics: topics.map(topic => ({ topic })) });
-} finally {
-  await admin.disconnect();
-}
-JS
+"${compose[@]}" run --rm --no-deps -T gateway node --input-type=module < docker/kafka/ensure-topics.mjs
 "${compose[@]}" up --detach --no-build --wait --wait-timeout 180 gateway
 export ADMIN_EMAIL=admin@example.test ADMIN_NAME='E2E Admin'
 export ADMIN_PASSWORD="$(node -p 'crypto.randomUUID()')"
