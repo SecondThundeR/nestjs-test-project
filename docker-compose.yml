@@ -1,3 +1,10 @@
+x-app-healthcheck: &app-healthcheck
+  interval: 5s
+  timeout: 3s
+  retries: 24
+x-tcp-probe: &tcp-probe >-
+  require('node:net').connect(+(process.env[process.argv[1]] ?? process.argv[2]), '127.0.0.1').end()
+
 x-app-base: &app-base
   build:
     context: .
@@ -10,6 +17,14 @@ services:
   gateway:
     <<: *app-base
     command: ['node', 'dist/apps/gateway/main.js']
+    healthcheck:
+      <<: *app-healthcheck
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:' + (process.env.GATEWAY_PORT ?? 3000) + '/api/v1/health').then(r => process.exit(r.ok ? 0 : 1))
     environment:
       KAFKA_BROKERS: kafka:9092
       PRODUCTS_HOST: products
@@ -30,6 +45,9 @@ services:
   products:
     <<: *app-base
     command: ['node', 'dist/apps/products/main.js']
+    healthcheck:
+      <<: *app-healthcheck
+      test: [CMD, node, -e, *tcp-probe, PRODUCTS_PORT, '3001']
     environment:
       DB_SYNCHRONIZE: 'false'
       DB_MIGRATIONS_RUN: 'true'
@@ -46,6 +64,9 @@ services:
   cart:
     <<: *app-base
     command: ['node', 'dist/apps/cart/main.js']
+    healthcheck:
+      <<: *app-healthcheck
+      test: [CMD, node, -e, *tcp-probe, CART_PORT, '3002']
     environment:
       CART_MONGODB_URI: mongodb://cart-mongodb:27017/cart
       PRODUCTS_HOST: products
@@ -60,6 +81,9 @@ services:
   orders:
     <<: *app-base
     command: ['node', 'dist/apps/orders/main.js']
+    healthcheck:
+      <<: *app-healthcheck
+      test: [CMD, node, -e, *tcp-probe, ORDERS_PORT, '3003']
     environment:
       DB_SYNCHRONIZE: 'false'
       DB_MIGRATIONS_RUN: 'true'
@@ -95,6 +119,9 @@ services:
   users:
     <<: *app-base
     command: ['node', 'dist/apps/users/main.js']
+    healthcheck:
+      <<: *app-healthcheck
+      test: [CMD, node, -e, *tcp-probe, USERS_PORT, '3004']
     environment:
       DB_SYNCHRONIZE: 'false'
       DB_MIGRATIONS_RUN: 'true'
@@ -111,6 +138,9 @@ services:
   auth:
     <<: *app-base
     command: ['node', 'dist/apps/auth/main.js']
+    healthcheck:
+      <<: *app-healthcheck
+      test: [CMD, node, -e, *tcp-probe, AUTH_PORT, '3005']
     environment:
       DB_SYNCHRONIZE: 'false'
       DB_MIGRATIONS_RUN: 'true'

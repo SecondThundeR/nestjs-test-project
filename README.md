@@ -177,6 +177,10 @@ pnpm run migration:run:all       # применить миграции всех 
 pnpm run migration:run:products  # либо по одному сервису
 ```
 
+`migration:run:all` собирает data source один раз и применяет миграции по
+порядку Products → Orders → Users → Auth. CLI Orders использует `ORDERS_DB_*`.
+При запуске контейнера Orders миграции применяются на обоих primary.
+
 `pnpm run test:integration migrations` проверяет чистую установку схем Auth, Orders, Products и Users и обновление баз с существующими заказами и пользователями. Для каждого сценария создаётся отдельная БД во временном контейнере PostgreSQL.
 
 ## Тесты
@@ -321,7 +325,7 @@ socket.addEventListener('message', ({ data }) => {
 ## Bruno
 
 Полная инструкция по API-сценариям: [bruno/README.md](bruno/README.md).
-Основная коллекция содержит 180 запросов; ручные сценарии находятся в
+Ручные сценарии находятся в
 [bruno-sse](bruno-sse/README.md), [bruno-websocket](bruno-websocket/README.md) и [bruno-paypal](bruno-paypal/README.md).
 
 ### Резервирование остатков
