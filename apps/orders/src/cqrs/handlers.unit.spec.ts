@@ -20,18 +20,13 @@ import {
   CaptureByPaymentIdHandler,
   CapturePaymentHandler,
   CreateOrderHandler,
-  FindAllOrdersHandler,
-  FindOneOrderHandler,
   PayOrderHandler,
   UpdateOrderStatusHandler,
 } from './handlers.js';
-import { FindAllOrdersQuery, FindOneOrderQuery } from './queries.js';
 
 function createServiceMock() {
   return {
     create: vi.fn(),
-    findAll: vi.fn(),
-    findOne: vi.fn(),
     updateStatus: vi.fn(),
     pay: vi.fn(),
     capturePayment: vi.fn(),
@@ -151,29 +146,5 @@ describe('orders cqrs handlers', () => {
     ).resolves.toBe(result);
     expect(orders.captureByPaymentId).toHaveBeenCalledWith('pay1');
     expect(eventBus.publish).toHaveBeenCalledWith(new OrderPaidEvent(result));
-  });
-
-  it('FindAllOrdersHandler delegates to OrdersService.findAll', async () => {
-    const orders = createServiceMock();
-    const result = [{ id: 'o1' }];
-    orders.findAll.mockResolvedValue(result);
-    const handler = new FindAllOrdersHandler(asService(orders));
-
-    await expect(handler.execute(new FindAllOrdersQuery('u1'))).resolves.toBe(
-      result,
-    );
-    expect(orders.findAll).toHaveBeenCalledWith('u1');
-  });
-
-  it('FindOneOrderHandler delegates to OrdersService.findOne', async () => {
-    const orders = createServiceMock();
-    const result = { id: 'o1' };
-    orders.findOne.mockResolvedValue(result);
-    const handler = new FindOneOrderHandler(asService(orders));
-
-    await expect(
-      handler.execute(new FindOneOrderQuery('o1', 'u1')),
-    ).resolves.toBe(result);
-    expect(orders.findOne).toHaveBeenCalledWith('o1', 'u1');
   });
 });

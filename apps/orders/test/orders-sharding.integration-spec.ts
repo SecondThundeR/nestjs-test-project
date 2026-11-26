@@ -22,6 +22,15 @@ import {
   ORDERS_SHARD_1_CONNECTION,
   prefersShardOne,
 } from '../src/orders-sharding.js';
+import { FindAllOrdersHandler } from '../src/cqrs/find-all-orders/find-all-orders.handler.js';
+import { FindOneOrderHandler } from '../src/cqrs/find-one-order/find-one-order.handler.js';
+import { FindOrdersPageHandler } from '../src/cqrs/find-orders-page/find-orders-page.handler.js';
+import {
+  FindAllOrdersQuery,
+  FindOneOrderQuery,
+  FindOrdersPageQuery,
+} from '../src/cqrs/queries.js';
+import { OrderRepositories } from '../src/order-repositories.js';
 import { OrdersService } from '../src/orders.service.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
@@ -74,7 +83,11 @@ describe('Orders sharding', () => {
     };
     const moduleRef = await Test.createTestingModule({
       providers: [
+        OrderRepositories,
         OrdersService,
+        FindOneOrderHandler,
+        FindAllOrdersHandler,
+        FindOrdersPageHandler,
         CancelOrderHandler,
         { provide: EventBus, useValue: { publish: vi.fn() } },
         { provide: getRepositoryToken(OrderEntity), useValue: first },
@@ -103,6 +116,9 @@ describe('Orders sharding', () => {
 
     try {
       const orders = moduleRef.get(OrdersService);
+      const findAll = moduleRef.get(FindAllOrdersHandler);
+      const findOne = moduleRef.get(FindOneOrderHandler);
+      const findPage = moduleRef.get(FindOrdersPageHandler);
       const [existing, sharded, other] = await Promise.all(
         [existingUser, newUser, otherUser].map((user) =>
           orders.create(user, 'Test address'),
@@ -113,18 +129,24 @@ describe('Orders sharding', () => {
       expect(isShardOneOrderId(sharded.id)).toBe(true);
       expect(isShardOneOrderId(existing.id)).toBe(false);
       expect(isShardOneOrderId(other.id)).toBe(false);
-      expect(await orders.findAll()).toHaveLength(4);
+      expect(await findAll.execute(new FindAllOrdersQuery())).toHaveLength(4);
       expect(
-        (await orders.findPage({ userId: existingUser, limit: 10 })).items.map(
-          (item) => item.id,
-        ),
+        (
+          await findPage.execute(
+            new FindOrdersPageQuery({ userId: existingUser, limit: 10 }),
+          )
+        ).items.map((item) => item.id),
       ).toEqual([existing.id, existingOrder.id]);
       expect(
-        (await orders.findPage({ userId: newUser, limit: 10 })).items.map(
-          (item) => item.id,
-        ),
+        (
+          await findPage.execute(
+            new FindOrdersPageQuery({ userId: newUser, limit: 10 }),
+          )
+        ).items.map((item) => item.id),
       ).toEqual([sharded.id]);
-      await expect(orders.findOne(sharded.id, existingUser)).rejects.toThrow();
+      await expect(
+        findOne.execute(new FindOneOrderQuery(sharded.id, existingUser)),
+      ).rejects.toThrow();
 
       const payment = await orders.pay(sharded.id, newUser);
       await expect(

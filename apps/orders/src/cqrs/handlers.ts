@@ -1,10 +1,4 @@
-import {
-  CommandHandler,
-  EventBus,
-  type ICommandHandler,
-  IQueryHandler,
-  QueryHandler,
-} from '@nestjs/cqrs';
+import { CommandHandler, EventBus, type ICommandHandler } from '@nestjs/cqrs';
 
 import { OrdersService } from '../orders.service.js';
 import { CancelOrderHandler } from './cancel-order/cancel-order.handler.js';
@@ -20,11 +14,9 @@ import {
   OrderPaidEvent,
   OrderStatusChangedEvent,
 } from './events.js';
-import {
-  FindAllOrdersQuery,
-  FindOneOrderQuery,
-  FindOrdersPageQuery,
-} from './queries.js';
+import { FindAllOrdersHandler } from './find-all-orders/find-all-orders.handler.js';
+import { FindOneOrderHandler } from './find-one-order/find-one-order.handler.js';
+import { FindOrdersPageHandler } from './find-orders-page/find-orders-page.handler.js';
 
 @CommandHandler(CreateOrderCommand)
 export class CreateOrderHandler implements ICommandHandler<CreateOrderCommand> {
@@ -88,33 +80,6 @@ export class CaptureByPaymentIdHandler implements ICommandHandler<CaptureByPayme
     const order = await this.orders.captureByPaymentId(paymentId);
     this.eventBus.publish(new OrderPaidEvent(order));
     return order;
-  }
-}
-
-@QueryHandler(FindAllOrdersQuery)
-export class FindAllOrdersHandler implements IQueryHandler<FindAllOrdersQuery> {
-  constructor(private readonly orders: OrdersService) {}
-
-  execute({ userId }: FindAllOrdersQuery) {
-    return this.orders.findAll(userId);
-  }
-}
-
-@QueryHandler(FindOrdersPageQuery)
-export class FindOrdersPageHandler implements IQueryHandler<FindOrdersPageQuery> {
-  constructor(private readonly orders: OrdersService) {}
-
-  execute({ payload }: FindOrdersPageQuery) {
-    return this.orders.findPage(payload);
-  }
-}
-
-@QueryHandler(FindOneOrderQuery)
-export class FindOneOrderHandler implements IQueryHandler<FindOneOrderQuery> {
-  constructor(private readonly orders: OrdersService) {}
-
-  execute({ id, userId }: FindOneOrderQuery) {
-    return this.orders.findOne(id, userId);
   }
 }
 

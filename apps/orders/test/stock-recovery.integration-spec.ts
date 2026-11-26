@@ -29,6 +29,8 @@ import { CancelOrderCommand } from '../src/cqrs/commands.js';
 import { OrderEntity } from '../src/entities/order.entity.js';
 import { StockIntentEntity } from '../src/entities/stock-intent.entity.js';
 import { ordersMigrations } from '../src/migrations/index.js';
+import { FindOneOrderHandler } from '../src/cqrs/find-one-order/find-one-order.handler.js';
+import { OrderRepositories } from '../src/order-repositories.js';
 import { OrdersService } from '../src/orders.service.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
@@ -120,7 +122,9 @@ describe('Stock recovery (PostgreSQL)', () => {
   ) {
     const module = await Test.createTestingModule({
       providers: [
+        OrderRepositories,
         OrdersService,
+        FindOneOrderHandler,
         {
           provide: getRepositoryToken(OrderEntity),
           useValue: db.getRepository(OrderEntity),

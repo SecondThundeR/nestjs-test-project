@@ -17,6 +17,7 @@ import {
   type Cart,
   CART_PATTERNS,
   type CartItem,
+  type OrderPagePayload,
   orderPagePayloadSchema,
   OrderStatus,
   type Product,
@@ -39,6 +40,15 @@ import { CancelOrderHandler } from '../src/cqrs/cancel-order/cancel-order.handle
 import { CancelOrderCommand } from '../src/cqrs/commands.js';
 import { OrderCancelledEvent, OrderPaidEvent } from '../src/cqrs/events.js';
 import { OrderEntity } from '../src/entities/order.entity.js';
+import { FindAllOrdersHandler } from '../src/cqrs/find-all-orders/find-all-orders.handler.js';
+import { FindOneOrderHandler } from '../src/cqrs/find-one-order/find-one-order.handler.js';
+import { FindOrdersPageHandler } from '../src/cqrs/find-orders-page/find-orders-page.handler.js';
+import {
+  FindAllOrdersQuery,
+  FindOneOrderQuery,
+  FindOrdersPageQuery,
+} from '../src/cqrs/queries.js';
+import { OrderRepositories } from '../src/order-repositories.js';
 import { OrdersService } from '../src/orders.service.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
@@ -109,7 +119,11 @@ describe('OrdersService', () => {
 
     moduleRef = await Test.createTestingModule({
       providers: [
+        OrderRepositories,
         OrdersService,
+        FindOneOrderHandler,
+        FindAllOrdersHandler,
+        FindOrdersPageHandler,
         CancelOrderHandler,
         { provide: EventBus, useValue: { publish: vi.fn() } },
         {
@@ -134,6 +148,24 @@ describe('OrdersService', () => {
 
   function cancel(id: string, userId?: string) {
     return cancelHandler.execute(new CancelOrderCommand(id, userId));
+  }
+
+  function findOne(id: string, userId?: string) {
+    return moduleRef
+      .get(FindOneOrderHandler)
+      .execute(new FindOneOrderQuery(id, userId));
+  }
+
+  function findAll(userId?: string) {
+    return moduleRef
+      .get(FindAllOrdersHandler)
+      .execute(new FindAllOrdersQuery(userId));
+  }
+
+  function findPage(payload: OrderPagePayload) {
+    return moduleRef
+      .get(FindOrdersPageHandler)
+      .execute(new FindOrdersPageQuery(payload));
   }
 
   async function createOrder() {
@@ -212,8 +244,8 @@ describe('OrdersService', () => {
     it('persists the order so it can be retrieved afterwards', async () => {
       const order = await createOrder();
 
-      await expect(service.findOne(order.id)).resolves.toEqual(order);
-      await expect(service.findAll(USER)).resolves.toContainEqual(order);
+      await expect(findOne(order.id)).resolves.toEqual(order);
+      await expect(findAll(USER)).resolves.toContainEqual(order);
     });
 
     it('throws RpcException when the cart is empty', async () => {
@@ -247,14 +279,14 @@ describe('OrdersService', () => {
 
   describe('findAll', () => {
     it('returns an empty list when there are no orders', async () => {
-      await expect(service.findAll()).resolves.toEqual([]);
+      await expect(findAll()).resolves.toEqual([]);
     });
 
     it('filters by userId when one is provided', async () => {
       const order = await createOrder();
 
-      await expect(service.findAll(USER)).resolves.toEqual([order]);
-      await expect(service.findAll('someone-else')).resolves.toEqual([]);
+      await expect(findAll(USER)).resolves.toEqual([order]);
+      await expect(findAll('someone-else')).resolves.toEqual([]);
     });
   });
 
@@ -290,7 +322,7 @@ describe('OrdersService', () => {
               }
             : { status: 'rejected', reason: failure };
           await expect(
-            Promise.allSettled([service.findPage({ userId: USER, limit: 20 })]),
+            Promise.allSettled([findPage({ userId: USER, limit: 20 })]),
           ).resolves.toEqual([expected]);
           expect(createRunner.mock.calls.map(([mode]) => mode)).toEqual(
             retry ? ['slave', 'master'] : ['slave'],
@@ -311,11 +343,11 @@ describe('OrdersService', () => {
                 ('x', 'another-user', $2, '2026-06-15T10:00:00.123457Z')`,
         [USER, ADDRESS],
       );
-      const first = await service.findPage({ userId: USER, limit: 1 });
+      const first = await findPage({ userId: USER, limit: 1 });
       expect(first.items.map(({ id }) => id)).toEqual(['b']);
       expect(first.nextCursor).toBe('2026-06-15T10:00:00.123456Z~b');
 
-      const last = await service.findPage(
+      const last = await findPage(
         orderPagePayloadSchema.parse({
           userId: USER,
           limit: 2,
@@ -329,23 +361,24 @@ describe('OrdersService', () => {
 
   describe('findOne', () => {
     it('throws RpcException for an unknown id', async () => {
-      await expect(service.findOne('missing')).rejects.toThrow(RpcException);
+      await expect(findOne('missing')).rejects.toThrow(RpcException);
     });
 
     it('returns the order for its owner', async () => {
       const order = await createOrder();
 
-      await expect(service.findOne(order.id, USER)).resolves.toMatchObject({
+      await expect(findOne(order.id, USER)).resolves.toMatchObject({
         id: order.id,
       });
     });
 
-    it('hides the order from another user as not found', async () => {
+    it('hides a cached order from another user as not found', async () => {
       const order = await createOrder();
 
-      const error: unknown = await service
-        .findOne(order.id, 'someone-else')
-        .catch((e: unknown) => e);
+      await findOne(order.id, USER);
+      const error: unknown = await findOne(order.id, 'someone-else').catch(
+        (e: unknown) => e,
+      );
 
       expect(error).toBeInstanceOf(RpcException);
       expect((error as RpcException).getError()).toMatchObject({
@@ -359,7 +392,7 @@ describe('OrdersService', () => {
       await expect(cancel(order.id, 'someone-else')).rejects.toBeInstanceOf(
         RpcException,
       );
-      await expect(service.findOne(order.id)).resolves.toMatchObject({
+      await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.PENDING,
       });
     });
@@ -378,7 +411,7 @@ describe('OrdersService', () => {
         OrderStatus.DELIVERED,
       );
       expect(delivered.status).toBe(OrderStatus.DELIVERED);
-      await expect(service.findOne(order.id)).resolves.toMatchObject({
+      await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.DELIVERED,
       });
     });
@@ -457,7 +490,7 @@ describe('OrdersService', () => {
     it('rejects a cached order that disappeared before transition', async () => {
       const order = await createOrder();
       await payAndCapture(order.id);
-      await service.findOne(order.id);
+      await findOne(order.id);
       await database().getRepository(OrderEntity).delete(order.id);
       await expect(
         service.updateStatus(order.id, OrderStatus.SHIPPED),
@@ -479,7 +512,7 @@ describe('OrdersService', () => {
         paymentStatus: 'CREATED',
         approveUrl: 'https://paypal.test/approve',
       });
-      await expect(service.findOne(order.id)).resolves.toMatchObject({
+      await expect(findOne(order.id)).resolves.toMatchObject({
         paymentId: 'pp-1',
         status: OrderStatus.PENDING,
       });
@@ -507,7 +540,7 @@ describe('OrdersService', () => {
       });
 
       await expect(service.pay(order.id)).rejects.toBeInstanceOf(RpcException);
-      await expect(service.findOne(order.id)).resolves.toMatchObject({
+      await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.CANCELLED,
         paymentId: null,
       });
@@ -530,7 +563,7 @@ describe('OrdersService', () => {
 
       expect(paypal.captureOrder).toHaveBeenCalledWith('pp-1');
       expect(paid.status).toBe(OrderStatus.PAID);
-      await expect(service.findOne(order.id)).resolves.toMatchObject({
+      await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.PAID,
         captureId: 'cap-1',
       });
@@ -557,7 +590,7 @@ describe('OrdersService', () => {
       await expect(service.capturePayment(order.id)).rejects.toBeInstanceOf(
         RpcException,
       );
-      await expect(service.findOne(order.id)).resolves.toMatchObject({
+      await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.PENDING,
       });
     });
@@ -619,7 +652,7 @@ describe('OrdersService', () => {
       ).toMatchObject({ kind: 'capture' });
       paypal.captureOrder.mockResolvedValue(makePaypalCapture());
       await service.recoverOperations();
-      await expect(service.findOne(order.id)).resolves.toMatchObject({
+      await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.PAID,
       });
       expect(await database().getRepository(OrderOperationEntity).count()).toBe(
@@ -735,7 +768,7 @@ describe('OrdersService', () => {
       );
 
       await expect(cancel(order.id)).rejects.toBeInstanceOf(RpcException);
-      await expect(service.findOne(order.id)).resolves.toMatchObject({
+      await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.PAID,
       });
     });
@@ -920,7 +953,7 @@ describe('OrdersService', () => {
     it('returns a conflict when the status changes after the initial read', async () => {
       const order = await createOrder();
       await payAndCapture(order.id);
-      await service.findOne(order.id);
+      await findOne(order.id);
       await database()
         .getRepository(OrderEntity)
         .update(order.id, { status: OrderStatus.DELIVERED });
@@ -998,7 +1031,8 @@ describe('OrdersService', () => {
       paypal.captureOrder.mockResolvedValue(makePaypalCapture());
       const publish = vi.fn();
       const worker = new OrdersService(
-        database().getRepository(OrderEntity),
+        moduleRef.get(OrderRepositories),
+        moduleRef.get(FindOneOrderHandler),
         moduleRef.get(SERVICE_NAMES.PRODUCTS),
         moduleRef.get(SERVICE_NAMES.CART),
         moduleRef.get(CacheService),
@@ -1017,8 +1051,8 @@ describe('OrdersService', () => {
       const order = await createOrder();
       const spy = vi.spyOn(database().getRepository(OrderEntity), 'findOneBy');
 
-      await service.findOne(order.id);
-      await service.findOne(order.id);
+      await findOne(order.id);
+      await findOne(order.id);
 
       expect(spy).toHaveBeenCalledTimes(1);
       await expect(
@@ -1030,8 +1064,8 @@ describe('OrdersService', () => {
       await createOrder();
       const spy = vi.spyOn(database().getRepository(OrderEntity), 'find');
 
-      await service.findAll(USER);
-      await service.findAll(USER);
+      await findAll(USER);
+      await findAll(USER);
 
       expect(spy).toHaveBeenCalledTimes(1);
       await expect(
@@ -1040,7 +1074,7 @@ describe('OrdersService', () => {
     });
 
     it('evicts the user listing cache when an order is created', async () => {
-      await service.findAll(USER);
+      await findAll(USER);
       await expect(
         cache('orders').manager.get(`orders:user:${USER}`),
       ).resolves.toBeDefined();
@@ -1055,7 +1089,7 @@ describe('OrdersService', () => {
     it('evicts the order cache when its status changes', async () => {
       const order = await createOrder();
       await payAndCapture(order.id);
-      await service.findOne(order.id);
+      await findOne(order.id);
 
       await service.updateStatus(order.id, OrderStatus.SHIPPED);
 
@@ -1067,7 +1101,7 @@ describe('OrdersService', () => {
     it('evicts the order cache when it is cancelled', async () => {
       const order = await createOrder();
       productsClient.send.mockImplementation(() => of(makeProduct()));
-      await service.findOne(order.id);
+      await findOne(order.id);
 
       await cancel(order.id);
 
