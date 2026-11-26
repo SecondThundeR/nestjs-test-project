@@ -285,13 +285,40 @@ Gateway получает события Kafka и отправляет их то�
 
 `pnpm run test:e2e cart-events` проверяет доставку `cart.updated` через Kafka в два SSE-потока владельца и завершение одного потока после logout. Тест открывает третий поток от имени другого покупателя и подтверждает, что тот получает только обновление своей корзины.
 
-Этот же E2E-набор проверяет доставку событий заказов из Kafka в SSE и передачу ID заказа в уведомлении.
+Этот же E2E-набор проверяет доставку `cart.updated` в WebSocket, закрытие
+сокета после logout и доставку всех четырёх событий заказа с его ID из
+Kafka одновременно в SSE и WebSocket.
+
+## WebSocket: уведомления о заказах и корзине
+
+Откройте `ws://localhost:3000/api/v1/events/ws` (через HTTPS используйте `wss://`).
+В течение 5 секунд отправьте первым текстовым сообщением
+`{"type":"auth","accessToken":"<accessToken>"}`. Gateway проверит JWT и сессию,
+после чего отправит `{"type":"ready","data":{}}`.
+
+```js
+const socket = new WebSocket('ws://localhost:3000/api/v1/events/ws');
+socket.addEventListener('open', () => {
+  socket.send(JSON.stringify({ type: 'auth', accessToken }));
+});
+socket.addEventListener('message', ({ data }) => {
+  const event = JSON.parse(data);
+  console.log(event.type, event.data);
+});
+```
+
+Сообщения имеют формат `{ type, data }` и используют те же типы и поля, что в
+таблице SSE. События получает только владелец заказа или корзины. При logout,
+истечении токена или ошибке проверки сессии gateway закрывает сокет с кодом
+`1008`. Для переподключения используйте действующий access-токен и после
+`ready` перечитайте данные через REST. События, пропущенные между подключениями,
+не воспроизводятся.
 
 ## Bruno
 
 Полная инструкция по API-сценариям: [bruno/README.md](bruno/README.md).
 Основная коллекция содержит 180 запросов; ручные сценарии находятся в
-[bruno-sse](bruno-sse/README.md) и [bruno-paypal](bruno-paypal/README.md).
+[bruno-sse](bruno-sse/README.md), [bruno-websocket](bruno-websocket/README.md) и [bruno-paypal](bruno-paypal/README.md).
 
 ### Резервирование остатков
 

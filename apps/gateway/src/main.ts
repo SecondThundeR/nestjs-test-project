@@ -25,6 +25,7 @@ import {
   filterPathsByTag,
   standardSchemaDocumentOptions,
 } from './common/openapi.js';
+import { EventsWebSocket } from './events/events.websocket.js';
 import { GatewayModule } from './gateway.module.js';
 
 const CODE_FIRST_TAG = 'products';
@@ -95,6 +96,7 @@ async function bootstrap() {
   app.enableShutdownHooks();
   await app.startAllMicroservices();
 
+  app.get(EventsWebSocket).attach(app.getHttpServer());
   await app.listen(services.ports.gateway);
   Logger.log(
     `API Gateway is running on http://localhost:${services.ports.gateway}/api`,

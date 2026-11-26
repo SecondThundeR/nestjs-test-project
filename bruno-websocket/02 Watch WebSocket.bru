@@ -1,0 +1,27 @@
+meta {
+  name: Watch WebSocket
+  type: ws
+  seq: 2
+}
+
+ws {
+  url: {{wsBaseUrl}}/events/ws
+  body: ws
+  auth: none
+}
+
+body:ws {
+  name: Authenticate
+  type: json
+  selected: true
+  content: '''
+    {
+      "type": "auth",
+      "accessToken": "{{accessToken}}"
+    }
+  '''
+}
+
+docs {
+  Run Login first. Click Connect, then send the Authenticate message within 5 seconds. Leave this tab open after ready and send the cart and order requests in other tabs.
+}

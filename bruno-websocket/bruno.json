@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "NestJS WebSocket walkthrough",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

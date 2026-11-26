@@ -8,6 +8,7 @@ import {
 } from '@app/config';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { PassportModule } from '@nestjs/passport';
 
@@ -16,6 +17,7 @@ import { CartGatewayController } from './cart/cart.gateway.controller.js';
 import { JwtStrategy } from './common/jwt.strategy.js';
 import { EventsController } from './events/events.controller.js';
 import { EventsService } from './events/events.service.js';
+import { EventsWebSocket } from './events/events.websocket.js';
 import { HealthController } from './health.controller.js';
 import { OrdersGatewayController } from './orders/orders.gateway.controller.js';
 import { OrdersPaymentGatewayController } from './orders/orders-payment.gateway.controller.js';
@@ -79,7 +81,7 @@ import { UsersGatewayController } from './users/users.gateway.controller.js';
       },
     ]),
   ],
-  providers: [JwtStrategy, EventsService],
+  providers: [JwtStrategy, JwtService, EventsService, EventsWebSocket],
   controllers: [
     HealthController,
     EventsController,

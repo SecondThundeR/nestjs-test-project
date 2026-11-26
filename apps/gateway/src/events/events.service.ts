@@ -39,10 +39,14 @@ export class EventsService implements OnApplicationShutdown {
     this.revokedSessions.next(sessionId);
   }
 
-  stream(user: JwtPayload & { exp?: number }): Observable<MessageEvent> {
+  stream(
+    user: JwtPayload & { exp?: number },
+    { verifyOnConnect = false } = {},
+  ): Observable<MessageEvent> {
     return new Observable<MessageEvent>((subscriber) => {
       let checking = false;
       let closed = false;
+      let ready = !verifyOnConnect;
       // Coalesce refresh hints while authorization is being checked.
       const pending = new Map<string, Notification>();
       const verify = async (heartbeat = false): Promise<void> => {
@@ -57,13 +61,17 @@ export class EventsService implements OnApplicationShutdown {
             this.auth.send(AUTH_PATTERNS.VERIFY, user.sid).pipe(timeout(5000)),
           );
           if (closed) return;
+          if (!ready) {
+            ready = true;
+            subscriber.next({ type: 'ready', data: {} });
+          }
           for (const event of pending.values())
             subscriber.next({ type: event.type, data: event.data });
           pending.clear();
           if (heartbeat) subscriber.next({ type: 'heartbeat', data: {} });
         } catch {
           this.logger.debug(
-            'Closing SSE connection after session verification failed',
+            'Closing event stream after session verification failed',
           );
           subscriber.complete();
         } finally {
@@ -93,7 +101,8 @@ export class EventsService implements OnApplicationShutdown {
               () => subscriber.complete(),
               Math.min(Math.max(0, user.exp * 1000 - Date.now()), 2147483647),
             );
-      subscriber.next({ type: 'ready', data: {} });
+      if (ready) subscriber.next({ type: 'ready', data: {} });
+      else void verify();
       return () => {
         closed = true;
         pending.clear();

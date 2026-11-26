@@ -3,6 +3,57 @@ import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { expect, it, onTestFinished } from 'vitest';
+import { WebSocket } from 'ws';
+
+function connectWebSocket(url: string, accessToken: unknown) {
+  if (typeof accessToken !== 'string')
+    throw new Error('Missing access token for WebSocket');
+  const endpoint = new URL(`${url}/events/ws`);
+  endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new WebSocket(endpoint, { handshakeTimeout: 5_000 });
+  const messages: unknown[] = [];
+  let closeCode: number | undefined;
+  let socketError: Error | undefined;
+
+  onTestFinished(() => socket.terminate());
+  socket.on('open', () => {
+    socket.send(JSON.stringify({ type: 'auth', accessToken }));
+  });
+  socket.on('message', (raw) => {
+    try {
+      if (!Buffer.isBuffer(raw)) throw new Error('Unexpected WebSocket data');
+      messages.push(JSON.parse(raw.toString()));
+    } catch (error) {
+      socketError = new Error('Invalid WebSocket message', { cause: error });
+    }
+  });
+  socket.on('error', (error) => {
+    socketError = error;
+  });
+  socket.on('close', (code) => {
+    closeCode = code;
+  });
+
+  return {
+    async waitFor(type: string, data: Record<string, string> = {}) {
+      await expect
+        .poll(
+          () => {
+            if (socketError) throw socketError;
+            if (closeCode !== undefined)
+              throw new Error(`WebSocket closed with code ${closeCode}`);
+            return messages;
+          },
+          { timeout: 5_000, message: `WebSocket: expected ${type}` },
+        )
+        .toContainEqual({ type, data });
+    },
+    async waitForSessionClose() {
+      await expect.poll(() => closeCode, { timeout: 4_000 }).toBe(1008);
+      expect(socketError).toBeUndefined();
+    },
+  };
+}
 
 async function connectEvents(url: string, name: string, authorization: string) {
   const abort = new AbortController();
@@ -131,13 +182,14 @@ it('routes cart updates to the owner and closes only the logged-out session', as
   const firstAuth = `Bearer ${ownerRegistration.accessToken}`;
   const secondAuth = `Bearer ${secondLogin.accessToken}`;
   const otherAuth = `Bearer ${otherRegistration.accessToken}`;
+  const socket = connectWebSocket(url, ownerRegistration.accessToken);
   const [firstStream, secondStream, otherStream] = await Promise.all([
     connectEvents(url, 'owner first session', firstAuth),
     connectEvents(url, 'owner second session', secondAuth),
     connectEvents(url, 'other buyer', otherAuth),
   ]);
   await Promise.all(
-    [firstStream, secondStream, otherStream].map((stream) =>
+    [firstStream, secondStream, otherStream, socket].map((stream) =>
       stream.waitFor('ready'),
     ),
   );
@@ -153,6 +205,7 @@ it('routes cart updates to the owner and closes only the logged-out session', as
   await Promise.all([
     firstStream.waitFor('cart.updated'),
     secondStream.waitFor('cart.updated'),
+    socket.waitFor('cart.updated'),
   ]);
 
   // A subsequent heartbeat demonstrates the other stream was alive after the owner's update.
@@ -170,7 +223,7 @@ it('routes cart updates to the owner and closes only the logged-out session', as
   expect(otherStream.count('cart.updated')).toBe(1);
 
   await api.post('/auth/logout').set('Authorization', firstAuth).expect(201);
-  await firstStream.waitForEnd();
+  await Promise.all([firstStream.waitForEnd(), socket.waitForSessionClose()]);
   expect(secondStream.count('cart.updated')).toBe(1);
   await addProduct(secondAuth);
   await secondStream.waitFor('cart.updated', 2);
@@ -178,7 +231,7 @@ it('routes cart updates to the owner and closes only the logged-out session', as
   expect(otherStream.count('cart.updated')).toBe(1);
 });
 
-it('delivers order lifecycle events from Kafka to the buyer over SSE', async () => {
+it('delivers order lifecycle events from Kafka to the buyer over SSE and WebSocket', async () => {
   const url = process.env.E2E_API_URL;
   const gateway = process.env.E2E_GATEWAY_CONTAINER;
   if (!url || !gateway)
@@ -196,7 +249,8 @@ it('delivers order lifecycle events from Kafka to the buyer over SSE', async () 
     'order buyer',
     `Bearer ${body.accessToken}`,
   );
-  await stream.waitFor('ready');
+  const socket = connectWebSocket(url, body.accessToken);
+  await Promise.all([stream.waitFor('ready'), socket.waitFor('ready')]);
 
   const orderId = randomUUID();
   expect(body.user.id).toEqual(expect.any(String));
@@ -234,6 +288,9 @@ it('delivers order lifecycle events from Kafka to the buyer over SSE', async () 
     { timeout: 10_000 },
   );
   await Promise.all(
-    events.map(({ topic }) => stream.waitForOrder(topic, orderId)),
+    events.flatMap(({ topic }) => [
+      stream.waitForOrder(topic, orderId),
+      socket.waitFor(topic, { orderId }),
+    ]),
   );
 });
