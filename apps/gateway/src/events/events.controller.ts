@@ -2,8 +2,7 @@ import {
   CART_EVENTS,
   cartUpdatedEventPayloadSchema,
   ORDER_EVENTS,
-  orderCreatedEventPayloadSchema,
-  orderStatusChangedEventPayloadSchema,
+  orderEventPayloadSchemas,
 } from '@app/domains';
 import { Controller, Logger, Req, Sse, UseGuards } from '@nestjs/common';
 import { EventPattern, Payload, Transport } from '@nestjs/microservices';
@@ -27,7 +26,7 @@ export class EventsController {
 
   @EventPattern(ORDER_EVENTS.CREATED, Transport.KAFKA)
   created(@Payload() payload: unknown) {
-    this.order(ORDER_EVENTS.CREATED, payload, true);
+    this.order(ORDER_EVENTS.CREATED, payload);
   }
   @EventPattern(ORDER_EVENTS.PAID, Transport.KAFKA)
   paid(@Payload() payload: unknown) {
@@ -54,12 +53,8 @@ export class EventsController {
       data: {},
     });
   }
-  private order(type: string, payload: unknown, created = false): void {
-    const result = (
-      created
-        ? orderCreatedEventPayloadSchema
-        : orderStatusChangedEventPayloadSchema
-    ).safeParse(payload);
+  private order(type: keyof typeof orderEventPayloadSchemas, payload: unknown) {
+    const result = orderEventPayloadSchemas[type].safeParse(payload);
     if (!result.success) {
       this.logger.warn(`Discarding malformed ${type} event`);
       return;

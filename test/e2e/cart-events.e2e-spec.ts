@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { expect, it, onTestFinished } from 'vitest';
@@ -35,18 +35,20 @@ function connectWebSocket(url: string, accessToken: unknown) {
   });
 
   return {
-    async waitFor(type: string, data: Record<string, string> = {}) {
+    async waitFor(type: string, data: Record<string, string> = {}, times = 1) {
       await expect
         .poll(
           () => {
             if (socketError) throw socketError;
             if (closeCode !== undefined)
               throw new Error(`WebSocket closed with code ${closeCode}`);
-            return messages;
+            return messages.filter((message) =>
+              isDeepStrictEqual(message, { type, data }),
+            ).length;
           },
           { timeout: 5_000, message: `WebSocket: expected ${type}` },
         )
-        .toContainEqual({ type, data });
+        .toBeGreaterThanOrEqual(times);
     },
     async waitForSessionClose() {
       await expect.poll(() => closeCode, { timeout: 4_000 }).toBe(1008);
@@ -222,12 +224,26 @@ it('routes cart updates to the owner and closes only the logged-out session', as
   await otherStream.waitFor('cart.updated');
   expect(otherStream.count('cart.updated')).toBe(1);
 
+  const { body: updatedCart } = await api
+    .patch(`/cart/items/${product.id}`)
+    .set('Authorization', firstAuth)
+    .send({ quantity: 3 })
+    .expect(200);
+  expect(updatedCart.items).toMatchObject([
+    { productId: product.id, quantity: 3 },
+  ]);
+  await Promise.all([
+    firstStream.waitFor('cart.updated', 2),
+    secondStream.waitFor('cart.updated', 2),
+    socket.waitFor('cart.updated', {}, 2),
+  ]);
+
   await api.post('/auth/logout').set('Authorization', firstAuth).expect(201);
   await Promise.all([firstStream.waitForEnd(), socket.waitForSessionClose()]);
-  expect(secondStream.count('cart.updated')).toBe(1);
+  expect(secondStream.count('cart.updated')).toBe(2);
   await addProduct(secondAuth);
-  await secondStream.waitFor('cart.updated', 2);
-  expect(firstStream.count('cart.updated')).toBe(1);
+  await secondStream.waitFor('cart.updated', 3);
+  expect(firstStream.count('cart.updated')).toBe(2);
   expect(otherStream.count('cart.updated')).toBe(1);
 });
 

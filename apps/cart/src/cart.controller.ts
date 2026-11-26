@@ -4,7 +4,7 @@ import {
   CART_PATTERNS,
   idSchema,
   ORDER_EVENTS,
-  orderCreatedEventPayloadSchema,
+  orderEventPayloadSchemas,
   type OrderCreatedEventPayload,
   removeCartItemPayloadSchema,
   type RemoveCartItemPayload,
@@ -64,7 +64,7 @@ export class CartController {
 
   @EventPattern(ORDER_EVENTS.CREATED, Transport.KAFKA)
   onOrderCreated(
-    @Payload({ schema: orderCreatedEventPayloadSchema })
+    @Payload({ schema: orderEventPayloadSchemas[ORDER_EVENTS.CREATED] })
     event: OrderCreatedEventPayload,
   ) {
     return this.cartService.clear(event.userId);

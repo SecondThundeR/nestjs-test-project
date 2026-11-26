@@ -28,3 +28,13 @@ export const orderStatusChangedEventPayloadSchema = z.strictObject({
 export type OrderStatusChangedEventPayload = z.infer<
   typeof orderStatusChangedEventPayloadSchema
 >;
+
+export const orderEventPayloadSchemas = {
+  [ORDER_EVENTS.CREATED]: orderCreatedEventPayloadSchema,
+  [ORDER_EVENTS.PAID]: orderStatusChangedEventPayloadSchema,
+  [ORDER_EVENTS.CANCELLED]: orderStatusChangedEventPayloadSchema,
+  [ORDER_EVENTS.STATUS_CHANGED]: orderStatusChangedEventPayloadSchema,
+} as const satisfies Record<
+  (typeof ORDER_EVENTS)[keyof typeof ORDER_EVENTS],
+  z.ZodType
+>;

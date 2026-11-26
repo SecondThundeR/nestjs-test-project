@@ -46,14 +46,7 @@ export class CartService {
       );
       const nextQuantity = (existing?.quantity ?? 0) + dto.quantity;
 
-      if (product.stock < nextQuantity) {
-        this.logger.warn(
-          `Rejected add for user ${userId}: only ${product.stock} of "${product.name}" in stock (requested ${nextQuantity})`,
-        );
-        throw RpcErrors.badRequest(
-          `Only ${product.stock} units of "${product.name}" are in stock`,
-        );
-      }
+      this.assertAvailableStock(userId, product, nextQuantity);
 
       if (existing) {
         existing.quantity = nextQuantity;
@@ -94,11 +87,7 @@ export class CartService {
       if (!item) {
         throw RpcErrors.notFound(`Item ${productId} is not in the cart`);
       }
-      if (product.stock < quantity) {
-        throw RpcErrors.badRequest(
-          `Only ${product.stock} units of "${product.name}" are in stock`,
-        );
-      }
+      this.assertAvailableStock(userId, product, quantity);
       item.quantity = quantity;
       item.price = product.price;
     });
@@ -131,6 +120,21 @@ export class CartService {
     }
 
     return product;
+  }
+
+  private assertAvailableStock(
+    userId: string,
+    product: Product,
+    requested: number,
+  ): void {
+    if (product.stock < requested) {
+      this.logger.warn(
+        `Rejected quantity ${requested} for user ${userId}: only ${product.stock} of "${product.name}" in stock`,
+      );
+      throw RpcErrors.badRequest(
+        `Only ${product.stock} units of "${product.name}" are in stock`,
+      );
+    }
   }
 
   private async mutateCart(

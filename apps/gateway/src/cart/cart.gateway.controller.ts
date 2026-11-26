@@ -7,6 +7,7 @@ import {
   cartSchema,
   idSchema,
   type UpdateCartItemDto,
+  type UpdateCartItemPayload,
   updateCartItemSchema,
 } from '@app/domains';
 import {
@@ -57,11 +58,12 @@ export class CartGatewayController {
     @Param('productId', { schema: idSchema }) productId: string,
     @Body({ schema: updateCartItemSchema }) dto: UpdateCartItemDto,
   ) {
-    return rpcSend<Cart>(this.cart, CART_PATTERNS.UPDATE_ITEM, {
+    const payload: UpdateCartItemPayload = {
+      ...dto,
       userId,
       productId,
-      quantity: dto.quantity,
-    });
+    };
+    return rpcSend<Cart>(this.cart, CART_PATTERNS.UPDATE_ITEM, payload);
   }
 
   @Delete('items/:productId')
