@@ -65,6 +65,8 @@ export class ProductsService {
         );
       }
       if (reservation.status === 'reserved') return;
+      // Finalize the reservation before locking stock rows. A failed decrement rolls both changes back.
+      await reservations.update(dto.reservationId, { status: 'reserved' });
       for (const item of items) {
         const result = await manager
           .getRepository(ProductEntity)
@@ -81,7 +83,6 @@ export class ProductsService {
             `Product ${item.productId} is unavailable or has insufficient stock`,
           );
       }
-      await reservations.update(dto.reservationId, { status: 'reserved' });
     });
     await Promise.all(items.map((item) => this.invalidate(item.productId)));
     return { success: true };
