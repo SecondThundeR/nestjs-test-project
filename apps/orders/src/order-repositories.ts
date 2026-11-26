@@ -3,6 +3,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 
+import { OrderOperationEntity } from './entities/order-operation.entity.js';
 import { OrderEntity } from './entities/order.entity.js';
 import {
   createOrderId,
@@ -43,5 +44,29 @@ export class OrderRepositories {
   async forNewOrder(userId: string) {
     const repository = await this.forUser(userId);
     return { repository, id: createOrderId(repository === this.shardOne) };
+  }
+
+  withLockedOrder<T>(
+    id: string,
+    write: (locked: {
+      order: OrderEntity;
+      orders: Repository<OrderEntity>;
+      operations: Repository<OrderOperationEntity>;
+    }) => Promise<T>,
+  ): Promise<T> {
+    return this.forId(id).manager.transaction(async (manager) => {
+      // Writers lock the order first to serialize changes across replicas.
+      const orders = manager.getRepository(OrderEntity);
+      const order = await orders.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!order) throw RpcErrors.notFound(`Order ${id} not found`);
+      return write({
+        order,
+        orders,
+        operations: manager.getRepository(OrderOperationEntity),
+      });
+    });
   }
 }

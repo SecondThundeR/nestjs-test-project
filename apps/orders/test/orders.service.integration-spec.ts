@@ -37,7 +37,19 @@ import {
   makePaypalRefund,
 } from '../../../test/utils/paypal.js';
 import { CancelOrderHandler } from '../src/cqrs/cancel-order/cancel-order.handler.js';
-import { CancelOrderCommand } from '../src/cqrs/commands.js';
+import {
+  CancelOrderCommand,
+  CreateOrderCommand,
+  PayOrderCommand,
+  CapturePaymentCommand,
+  CaptureByPaymentIdCommand,
+  UpdateOrderStatusCommand,
+} from '../src/cqrs/commands.js';
+import { CreateOrderHandler } from '../src/cqrs/create-order/create-order.handler.js';
+import { PayOrderHandler } from '../src/cqrs/pay-order/pay-order.handler.js';
+import { CapturePaymentHandler } from '../src/cqrs/capture-payment/capture-payment.handler.js';
+import { CaptureByPaymentIdHandler } from '../src/cqrs/capture-by-payment-id/capture-by-payment-id.handler.js';
+import { UpdateOrderStatusHandler } from '../src/cqrs/update-order-status/update-order-status.handler.js';
 import { OrderCancelledEvent, OrderPaidEvent } from '../src/cqrs/events.js';
 import { OrderEntity } from '../src/entities/order.entity.js';
 import { FindAllOrdersHandler } from '../src/cqrs/find-all-orders/find-all-orders.handler.js';
@@ -89,7 +101,7 @@ function makeCart(items: CartItem[]): Cart {
   };
 }
 
-describe('OrdersService', () => {
+describe('Order operations and recovery', () => {
   let service: OrdersService;
   let cancelHandler: CancelOrderHandler;
   let productsClient: { send: Mock };
@@ -125,6 +137,11 @@ describe('OrdersService', () => {
         FindAllOrdersHandler,
         FindOrdersPageHandler,
         CancelOrderHandler,
+        CreateOrderHandler,
+        PayOrderHandler,
+        CapturePaymentHandler,
+        CaptureByPaymentIdHandler,
+        UpdateOrderStatusHandler,
         { provide: EventBus, useValue: { publish: vi.fn() } },
         {
           provide: getRepositoryToken(OrderEntity),
@@ -145,6 +162,36 @@ describe('OrdersService', () => {
     vi.restoreAllMocks();
     await moduleRef.close();
   });
+
+  function create(userId: string, shippingAddress: string) {
+    return moduleRef
+      .get(CreateOrderHandler)
+      .execute(new CreateOrderCommand(userId, shippingAddress));
+  }
+
+  function pay(id: string, userId?: string) {
+    return moduleRef
+      .get(PayOrderHandler)
+      .execute(new PayOrderCommand(id, userId));
+  }
+
+  function capturePayment(id: string, userId?: string) {
+    return moduleRef
+      .get(CapturePaymentHandler)
+      .execute(new CapturePaymentCommand(id, userId));
+  }
+
+  function captureByPaymentId(paymentId: string) {
+    return moduleRef
+      .get(CaptureByPaymentIdHandler)
+      .execute(new CaptureByPaymentIdCommand(paymentId));
+  }
+
+  function updateStatus(id: string, status: OrderStatus) {
+    return moduleRef
+      .get(UpdateOrderStatusHandler)
+      .execute(new UpdateOrderStatusCommand(id, status));
+  }
 
   function cancel(id: string, userId?: string) {
     return cancelHandler.execute(new CancelOrderCommand(id, userId));
@@ -182,14 +229,14 @@ describe('OrdersService', () => {
       return of(makeProduct());
     });
 
-    return service.create(USER, ADDRESS);
+    return create(USER, ADDRESS);
   }
 
   async function payAndCapture(orderId: string) {
     paypal.createOrder.mockResolvedValue(makePaypalOrder());
     paypal.captureOrder.mockResolvedValue(makePaypalCapture());
-    await service.pay(orderId);
-    await service.capturePayment(orderId);
+    await pay(orderId);
+    await capturePayment(orderId);
   }
 
   describe('create', () => {
@@ -251,18 +298,14 @@ describe('OrdersService', () => {
     it('throws RpcException when the cart is empty', async () => {
       cartClient.send.mockReturnValue(of(makeCart([])));
 
-      await expect(service.create(USER, ADDRESS)).rejects.toBeInstanceOf(
-        RpcException,
-      );
+      await expect(create(USER, ADDRESS)).rejects.toBeInstanceOf(RpcException);
     });
 
     it('throws RpcException when a product no longer exists', async () => {
       cartClient.send.mockReturnValue(of(makeCart([makeCartItem()])));
       productsClient.send.mockReturnValue(of([]));
 
-      await expect(service.create(USER, ADDRESS)).rejects.toBeInstanceOf(
-        RpcException,
-      );
+      await expect(create(USER, ADDRESS)).rejects.toBeInstanceOf(RpcException);
     });
 
     it('throws RpcException when stock is insufficient', async () => {
@@ -271,9 +314,7 @@ describe('OrdersService', () => {
       );
       productsClient.send.mockReturnValue(of([makeProduct({ stock: 3 })]));
 
-      await expect(service.create(USER, ADDRESS)).rejects.toBeInstanceOf(
-        RpcException,
-      );
+      await expect(create(USER, ADDRESS)).rejects.toBeInstanceOf(RpcException);
     });
   });
 
@@ -403,13 +444,10 @@ describe('OrdersService', () => {
       const order = await createOrder();
       await payAndCapture(order.id);
 
-      const shipped = await service.updateStatus(order.id, OrderStatus.SHIPPED);
+      const shipped = await updateStatus(order.id, OrderStatus.SHIPPED);
       expect(shipped.status).toBe(OrderStatus.SHIPPED);
 
-      const delivered = await service.updateStatus(
-        order.id,
-        OrderStatus.DELIVERED,
-      );
+      const delivered = await updateStatus(order.id, OrderStatus.DELIVERED);
       expect(delivered.status).toBe(OrderStatus.DELIVERED);
       await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.DELIVERED,
@@ -419,7 +457,7 @@ describe('OrdersService', () => {
     it('returns the order unchanged when the status is the same', async () => {
       const order = await createOrder();
 
-      const result = await service.updateStatus(order.id, OrderStatus.PENDING);
+      const result = await updateStatus(order.id, OrderStatus.PENDING);
 
       expect(result.status).toBe(OrderStatus.PENDING);
     });
@@ -427,41 +465,41 @@ describe('OrdersService', () => {
     it('throws RpcException when shipping an unpaid order', async () => {
       const order = await createOrder();
 
-      await expect(
-        service.updateStatus(order.id, OrderStatus.SHIPPED),
-      ).rejects.toThrow(RpcException);
+      await expect(updateStatus(order.id, OrderStatus.SHIPPED)).rejects.toThrow(
+        RpcException,
+      );
     });
 
     it('throws RpcException when marking an order PAID manually', async () => {
       const order = await createOrder();
 
-      await expect(
-        service.updateStatus(order.id, OrderStatus.PAID),
-      ).rejects.toThrow(RpcException);
+      await expect(updateStatus(order.id, OrderStatus.PAID)).rejects.toThrow(
+        RpcException,
+      );
     });
 
     it('throws RpcException when cancelling via a status update', async () => {
       const order = await createOrder();
 
       await expect(
-        service.updateStatus(order.id, OrderStatus.CANCELLED),
+        updateStatus(order.id, OrderStatus.CANCELLED),
       ).rejects.toThrow(RpcException);
     });
 
     it('throws RpcException when moving a delivered order backwards', async () => {
       const order = await createOrder();
       await payAndCapture(order.id);
-      await service.updateStatus(order.id, OrderStatus.SHIPPED);
-      await service.updateStatus(order.id, OrderStatus.DELIVERED);
+      await updateStatus(order.id, OrderStatus.SHIPPED);
+      await updateStatus(order.id, OrderStatus.DELIVERED);
 
-      await expect(
-        service.updateStatus(order.id, OrderStatus.SHIPPED),
-      ).rejects.toThrow(RpcException);
+      await expect(updateStatus(order.id, OrderStatus.SHIPPED)).rejects.toThrow(
+        RpcException,
+      );
     });
 
     it('throws RpcException for an unknown id', async () => {
       await expect(
-        service.updateStatus('missing', OrderStatus.SHIPPED),
+        updateStatus('missing', OrderStatus.SHIPPED),
       ).rejects.toThrow(RpcException);
     });
 
@@ -469,9 +507,9 @@ describe('OrdersService', () => {
       const order = await createOrder();
       await cancel(order.id);
 
-      await expect(
-        service.updateStatus(order.id, OrderStatus.SHIPPED),
-      ).rejects.toThrow(RpcException);
+      await expect(updateStatus(order.id, OrderStatus.SHIPPED)).rejects.toThrow(
+        RpcException,
+      );
     });
 
     it('blocks shipping while a refund is pending', async () => {
@@ -479,9 +517,9 @@ describe('OrdersService', () => {
       await payAndCapture(order.id);
       paypal.refundCapture.mockRejectedValue(new Error('offline'));
       await expect(cancel(order.id)).rejects.toThrow('offline');
-      await expect(
-        service.updateStatus(order.id, OrderStatus.SHIPPED),
-      ).rejects.toThrow(RpcException);
+      await expect(updateStatus(order.id, OrderStatus.SHIPPED)).rejects.toThrow(
+        RpcException,
+      );
       await expect(
         database().getRepository(OrderEntity).findOneByOrFail({ id: order.id }),
       ).resolves.toMatchObject({ status: OrderStatus.PAID });
@@ -492,9 +530,9 @@ describe('OrdersService', () => {
       await payAndCapture(order.id);
       await findOne(order.id);
       await database().getRepository(OrderEntity).delete(order.id);
-      await expect(
-        service.updateStatus(order.id, OrderStatus.SHIPPED),
-      ).rejects.toThrow(RpcException);
+      await expect(updateStatus(order.id, OrderStatus.SHIPPED)).rejects.toThrow(
+        RpcException,
+      );
     });
   });
 
@@ -503,7 +541,7 @@ describe('OrdersService', () => {
       const order = await createOrder();
       paypal.createOrder.mockResolvedValue(makePaypalOrder());
 
-      const payment = await service.pay(order.id);
+      const payment = await pay(order.id);
 
       expect(paypal.createOrder).toHaveBeenCalledWith(order.id, order.total);
       expect(payment).toEqual({
@@ -523,12 +561,12 @@ describe('OrdersService', () => {
       await payAndCapture(order.id);
       paypal.createOrder.mockClear();
 
-      await expect(service.pay(order.id)).rejects.toBeInstanceOf(RpcException);
+      await expect(pay(order.id)).rejects.toBeInstanceOf(RpcException);
       expect(paypal.createOrder).not.toHaveBeenCalled();
     });
 
     it('throws RpcException for an unknown id', async () => {
-      await expect(service.pay('missing')).rejects.toBeInstanceOf(RpcException);
+      await expect(pay('missing')).rejects.toBeInstanceOf(RpcException);
     });
 
     it('does not attach the payment when the order changes mid-flight', async () => {
@@ -539,7 +577,7 @@ describe('OrdersService', () => {
         return makePaypalOrder();
       });
 
-      await expect(service.pay(order.id)).rejects.toBeInstanceOf(RpcException);
+      await expect(pay(order.id)).rejects.toBeInstanceOf(RpcException);
       await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.CANCELLED,
         paymentId: null,
@@ -550,7 +588,7 @@ describe('OrdersService', () => {
   async function createPaidForOrder() {
     const order = await createOrder();
     paypal.createOrder.mockResolvedValue(makePaypalOrder());
-    await service.pay(order.id);
+    await pay(order.id);
     return order;
   }
 
@@ -559,7 +597,7 @@ describe('OrdersService', () => {
       const order = await createPaidForOrder();
       paypal.captureOrder.mockResolvedValue(makePaypalCapture());
 
-      const paid = await service.capturePayment(order.id);
+      const paid = await capturePayment(order.id);
 
       expect(paypal.captureOrder).toHaveBeenCalledWith('pp-1');
       expect(paid.status).toBe(OrderStatus.PAID);
@@ -572,10 +610,10 @@ describe('OrdersService', () => {
     it('is idempotent for an already paid order', async () => {
       const order = await createPaidForOrder();
       paypal.captureOrder.mockResolvedValue(makePaypalCapture());
-      await service.capturePayment(order.id);
+      await capturePayment(order.id);
       paypal.captureOrder.mockClear();
 
-      const paid = await service.capturePayment(order.id);
+      const paid = await capturePayment(order.id);
 
       expect(paid.status).toBe(OrderStatus.PAID);
       expect(paypal.captureOrder).not.toHaveBeenCalled();
@@ -587,7 +625,7 @@ describe('OrdersService', () => {
         makePaypalCapture({ status: 'DECLINED', captureId: null }),
       );
 
-      await expect(service.capturePayment(order.id)).rejects.toBeInstanceOf(
+      await expect(capturePayment(order.id)).rejects.toBeInstanceOf(
         RpcException,
       );
       await expect(findOne(order.id)).resolves.toMatchObject({
@@ -598,7 +636,7 @@ describe('OrdersService', () => {
     it('throws RpcException when the order has no payment to capture', async () => {
       const order = await createOrder();
 
-      await expect(service.capturePayment(order.id)).rejects.toBeInstanceOf(
+      await expect(capturePayment(order.id)).rejects.toBeInstanceOf(
         RpcException,
       );
       expect(paypal.captureOrder).not.toHaveBeenCalled();
@@ -609,14 +647,14 @@ describe('OrdersService', () => {
       productsClient.send.mockImplementation(() => of(makeProduct()));
       await cancel(order.id);
 
-      await expect(service.capturePayment(order.id)).rejects.toBeInstanceOf(
+      await expect(capturePayment(order.id)).rejects.toBeInstanceOf(
         RpcException,
       );
       expect(paypal.captureOrder).not.toHaveBeenCalled();
     });
 
     it('throws RpcException for an unknown id', async () => {
-      await expect(service.capturePayment('missing')).rejects.toBeInstanceOf(
+      await expect(capturePayment('missing')).rejects.toBeInstanceOf(
         RpcException,
       );
     });
@@ -624,9 +662,7 @@ describe('OrdersService', () => {
     it('blocks cancellation while capture is pending', async () => {
       const order = await createPaidForOrder();
       paypal.captureOrder.mockRejectedValueOnce(new Error('response lost'));
-      await expect(service.capturePayment(order.id)).rejects.toThrow(
-        'response lost',
-      );
+      await expect(capturePayment(order.id)).rejects.toThrow('response lost');
 
       await expect(cancel(order.id)).rejects.toThrow(
         'Another order operation is pending',
@@ -634,7 +670,7 @@ describe('OrdersService', () => {
       expect(paypal.refundCapture).not.toHaveBeenCalled();
 
       paypal.captureOrder.mockResolvedValue(makePaypalCapture());
-      await expect(service.capturePayment(order.id)).resolves.toMatchObject({
+      await expect(capturePayment(order.id)).resolves.toMatchObject({
         status: OrderStatus.PAID,
       });
     });
@@ -642,9 +678,7 @@ describe('OrdersService', () => {
     it('recovers a capture after a lost response', async () => {
       const order = await createPaidForOrder();
       paypal.captureOrder.mockRejectedValueOnce(new Error('response lost'));
-      await expect(service.capturePayment(order.id)).rejects.toThrow(
-        'response lost',
-      );
+      await expect(capturePayment(order.id)).rejects.toThrow('response lost');
       expect(
         await database()
           .getRepository(OrderOperationEntity)
@@ -666,9 +700,9 @@ describe('OrdersService', () => {
       const order = await createOrder();
       paypal.createOrder.mockResolvedValue(makePaypalOrder());
       paypal.captureOrder.mockResolvedValue(makePaypalCapture());
-      await service.pay(order.id);
+      await pay(order.id);
 
-      const paid = await service.captureByPaymentId('pp-1');
+      const paid = await captureByPaymentId('pp-1');
 
       expect(paid.id).toBe(order.id);
       expect(paid.status).toBe(OrderStatus.PAID);
@@ -676,9 +710,7 @@ describe('OrdersService', () => {
     });
 
     it('throws RpcException for an unknown payment id', async () => {
-      await expect(service.captureByPaymentId('missing')).rejects.toThrow(
-        RpcException,
-      );
+      await expect(captureByPaymentId('missing')).rejects.toThrow(RpcException);
       expect(paypal.captureOrder).not.toHaveBeenCalled();
     });
   });
@@ -781,8 +813,8 @@ describe('OrdersService', () => {
       paypal.captureOrder.mockResolvedValue(
         makePaypalCapture({ captureId: null }),
       );
-      await service.pay(order.id);
-      await service.capturePayment(order.id);
+      await pay(order.id);
+      await capturePayment(order.id);
 
       await expect(cancel(order.id)).rejects.toBeInstanceOf(RpcException);
       expect(paypal.refundCapture).not.toHaveBeenCalled();
@@ -806,7 +838,7 @@ describe('OrdersService', () => {
     it('throws RpcException when the order is already shipped', async () => {
       const order = await createOrder();
       await payAndCapture(order.id);
-      await service.updateStatus(order.id, OrderStatus.SHIPPED);
+      await updateStatus(order.id, OrderStatus.SHIPPED);
 
       await expect(cancel(order.id)).rejects.toBeInstanceOf(RpcException);
     });
@@ -869,7 +901,7 @@ describe('OrdersService', () => {
           return of({ success: true });
         });
 
-        await expect(service.create(USER, ADDRESS)).rejects.toEqual(expected);
+        await expect(create(USER, ADDRESS)).rejects.toEqual(expected);
         expect(productsClient.send).toHaveBeenCalledWith(
           PRODUCT_PATTERNS.RELEASE_STOCK,
           {
@@ -890,9 +922,7 @@ describe('OrdersService', () => {
           ? of([makeProduct()])
           : throwError(() => offline),
       );
-      await expect(service.create(USER, ADDRESS)).rejects.toThrow(
-        offline.message,
-      );
+      await expect(create(USER, ADDRESS)).rejects.toThrow(offline.message);
       const intents = database().getRepository(StockIntentEntity);
       expect(await intents.count()).toBe(1);
       await service.recoverStock();
@@ -957,9 +987,9 @@ describe('OrdersService', () => {
       await database()
         .getRepository(OrderEntity)
         .update(order.id, { status: OrderStatus.DELIVERED });
-      await expect(
-        service.updateStatus(order.id, OrderStatus.SHIPPED),
-      ).rejects.toThrow('was modified concurrently');
+      await expect(updateStatus(order.id, OrderStatus.SHIPPED)).rejects.toThrow(
+        'was modified concurrently',
+      );
     });
 
     it('rejects capture while a refund is pending', async () => {
@@ -968,21 +998,28 @@ describe('OrdersService', () => {
       await database()
         .getRepository(OrderOperationEntity)
         .insert({ id: order.id, kind: 'refund' });
-      await expect(service.capturePayment(order.id)).rejects.toThrow(
+      await expect(capturePayment(order.id)).rejects.toThrow(
         'Another order operation is pending',
       );
     });
 
-    it('retries a pending capture when requested again', async () => {
-      const order = await createPaidForOrder();
-      await database()
-        .getRepository(OrderOperationEntity)
-        .insert({ id: order.id, kind: 'capture' });
-      paypal.captureOrder.mockResolvedValue(makePaypalCapture());
-      await expect(service.capturePayment(order.id)).resolves.toMatchObject({
-        status: OrderStatus.PAID,
-      });
-    });
+    it.each([
+      ['order ID', (id: string) => capturePayment(id)],
+      ['payment ID', () => captureByPaymentId('pp-1')],
+    ] as const)(
+      'retries a pending capture by %s',
+      async (_identifier, capture) => {
+        const order = await createPaidForOrder();
+        await database()
+          .getRepository(OrderOperationEntity)
+          .insert({ id: order.id, kind: 'capture' });
+        paypal.captureOrder.mockResolvedValue(makePaypalCapture());
+        await expect(capture(order.id)).resolves.toMatchObject({
+          status: OrderStatus.PAID,
+        });
+        expect(paypal.captureOrder).toHaveBeenCalledExactlyOnceWith('pp-1');
+      },
+    );
 
     it('handles a stale operation scan and defers a refund without a capture ID', async () => {
       const order = await createOrder();
@@ -1014,7 +1051,7 @@ describe('OrdersService', () => {
       const cancel = await createOrder();
       const shipped = await createOrder();
       await payAndCapture(shipped.id);
-      await service.updateStatus(shipped.id, OrderStatus.SHIPPED);
+      await updateStatus(shipped.id, OrderStatus.SHIPPED);
       await database()
         .getRepository(OrderEntity)
         .update(cancel.id, { status: OrderStatus.CANCELLED });
@@ -1032,9 +1069,7 @@ describe('OrdersService', () => {
       const publish = vi.fn();
       const worker = new OrdersService(
         moduleRef.get(OrderRepositories),
-        moduleRef.get(FindOneOrderHandler),
         moduleRef.get(SERVICE_NAMES.PRODUCTS),
-        moduleRef.get(SERVICE_NAMES.CART),
         moduleRef.get(CacheService),
         moduleRef.get(PaypalService),
         { publish } as unknown as EventBus,
@@ -1091,7 +1126,7 @@ describe('OrdersService', () => {
       await payAndCapture(order.id);
       await findOne(order.id);
 
-      await service.updateStatus(order.id, OrderStatus.SHIPPED);
+      await updateStatus(order.id, OrderStatus.SHIPPED);
 
       await expect(
         cache('orders').manager.get(`order:${order.id}`),

@@ -231,12 +231,27 @@ describe('Orders microservice (e2e)', () => {
       userId: USER,
     });
     expect(paid.status).toBe(OrderStatus.PAID);
+    await expect(
+      send<Order>(ORDERS_PATTERNS.CAPTURE_PAYMENT, {
+        id: order.id,
+        userId: USER,
+      }),
+    ).resolves.toEqual(paid);
+    expect(paypal.captureOrder).toHaveBeenCalledExactlyOnceWith('pp-1');
+    expect(kafkaClient.emit).toHaveBeenCalledWith(ORDER_EVENTS.PAID, {
+      key: order.id,
+      value: { orderId: order.id, userId: USER, status: OrderStatus.PAID },
+    });
 
     const shipped = await send<Order>(ORDERS_PATTERNS.UPDATE_STATUS, {
       id: order.id,
       status: OrderStatus.SHIPPED,
     });
     expect(shipped.status).toBe(OrderStatus.SHIPPED);
+    expect(kafkaClient.emit).toHaveBeenCalledWith(ORDER_EVENTS.STATUS_CHANGED, {
+      key: order.id,
+      value: { orderId: order.id, userId: USER, status: OrderStatus.SHIPPED },
+    });
 
     const delivered = await send<Order>(ORDERS_PATTERNS.UPDATE_STATUS, {
       id: order.id,
@@ -329,6 +344,14 @@ describe('Orders microservice (e2e)', () => {
     );
     expect(paid.id).toBe(order.id);
     expect(paid.status).toBe(OrderStatus.PAID);
+    await expect(
+      send<Order>(ORDERS_PATTERNS.CAPTURE_BY_PAYMENT_ID, 'pp-token-1'),
+    ).resolves.toEqual(paid);
+    expect(paypal.captureOrder).toHaveBeenCalledExactlyOnceWith('pp-token-1');
+    expect(kafkaClient.emit).toHaveBeenCalledWith(ORDER_EVENTS.PAID, {
+      key: order.id,
+      value: { orderId: order.id, userId: USER, status: OrderStatus.PAID },
+    });
   });
 
   it('rejects shipping an order that has not been paid', async () => {
@@ -363,6 +386,7 @@ describe('Orders microservice (e2e)', () => {
         shippingAddress: ADDRESS,
       }),
     ).rejects.toMatchObject({ statusCode: 400 });
+    expect(kafkaClient.emit).not.toHaveBeenCalled();
   });
 
   it('rejects finding an unknown order', async () => {

@@ -12,7 +12,17 @@ import {
   makePaypalOrder,
 } from '../../../test/utils/paypal.js';
 import { CancelOrderHandler } from '../src/cqrs/cancel-order/cancel-order.handler.js';
-import { CancelOrderCommand } from '../src/cqrs/commands.js';
+import {
+  CancelOrderCommand,
+  CreateOrderCommand,
+  PayOrderCommand,
+  CaptureByPaymentIdCommand,
+  CapturePaymentCommand,
+} from '../src/cqrs/commands.js';
+import { CreateOrderHandler } from '../src/cqrs/create-order/create-order.handler.js';
+import { PayOrderHandler } from '../src/cqrs/pay-order/pay-order.handler.js';
+import { CaptureByPaymentIdHandler } from '../src/cqrs/capture-by-payment-id/capture-by-payment-id.handler.js';
+import { CapturePaymentHandler } from '../src/cqrs/capture-payment/capture-payment.handler.js';
 import source from '../src/data-source.js';
 import { OrderEntity } from '../src/entities/order.entity.js';
 import { OrderOperationEntity } from '../src/entities/order-operation.entity.js';
@@ -89,6 +99,10 @@ describe('Orders sharding', () => {
         FindAllOrdersHandler,
         FindOrdersPageHandler,
         CancelOrderHandler,
+        CreateOrderHandler,
+        PayOrderHandler,
+        CaptureByPaymentIdHandler,
+        CapturePaymentHandler,
         { provide: EventBus, useValue: { publish: vi.fn() } },
         { provide: getRepositoryToken(OrderEntity), useValue: first },
         {
@@ -116,12 +130,15 @@ describe('Orders sharding', () => {
 
     try {
       const orders = moduleRef.get(OrdersService);
+      const create = moduleRef.get(CreateOrderHandler);
+      const pay = moduleRef.get(PayOrderHandler);
+      const capture = moduleRef.get(CaptureByPaymentIdHandler);
       const findAll = moduleRef.get(FindAllOrdersHandler);
       const findOne = moduleRef.get(FindOneOrderHandler);
       const findPage = moduleRef.get(FindOrdersPageHandler);
       const [existing, sharded, other] = await Promise.all(
         [existingUser, newUser, otherUser].map((user) =>
-          orders.create(user, 'Test address'),
+          create.execute(new CreateOrderCommand(user, 'Test address')),
         ),
       );
       expect(await first.count()).toBe(3);
@@ -148,15 +165,24 @@ describe('Orders sharding', () => {
         findOne.execute(new FindOneOrderQuery(sharded.id, existingUser)),
       ).rejects.toThrow();
 
-      const payment = await orders.pay(sharded.id, newUser);
+      const payment = await pay.execute(
+        new PayOrderCommand(sharded.id, newUser),
+      );
       await expect(
-        orders.captureByPaymentId(payment.paymentId),
+        moduleRef
+          .get(CapturePaymentHandler)
+          .execute(new CapturePaymentCommand(sharded.id, existingUser)),
+      ).rejects.toThrow(`Order ${sharded.id} not found`);
+      await expect(
+        capture.execute(new CaptureByPaymentIdCommand(payment.paymentId)),
       ).resolves.toMatchObject({
         id: sharded.id,
         status: OrderStatus.PAID,
       });
 
-      const retry = await orders.create(newUser, 'Test address');
+      const retry = await create.execute(
+        new CreateOrderCommand(newUser, 'Test address'),
+      );
       const shardOperations =
         secondDatabase().getRepository(OrderOperationEntity);
       releaseUnavailable = true;
