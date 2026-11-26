@@ -1,6 +1,7 @@
 import { CacheService } from '@app/cache';
 import { SERVICE_NAMES } from '@app/config';
 import { CART_PATTERNS, OrderStatus, PRODUCT_PATTERNS } from '@app/domains';
+import { EventBus } from '@nestjs/cqrs';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { of, throwError } from 'rxjs';
@@ -10,6 +11,8 @@ import {
   makePaypalCapture,
   makePaypalOrder,
 } from '../../../test/utils/paypal.js';
+import { CancelOrderHandler } from '../src/cqrs/cancel-order/cancel-order.handler.js';
+import { CancelOrderCommand } from '../src/cqrs/commands.js';
 import source from '../src/data-source.js';
 import { OrderEntity } from '../src/entities/order.entity.js';
 import { OrderOperationEntity } from '../src/entities/order-operation.entity.js';
@@ -72,6 +75,8 @@ describe('Orders sharding', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         OrdersService,
+        CancelOrderHandler,
+        { provide: EventBus, useValue: { publish: vi.fn() } },
         { provide: getRepositoryToken(OrderEntity), useValue: first },
         {
           provide: getRepositoryToken(OrderEntity, ORDERS_SHARD_1_CONNECTION),
@@ -133,7 +138,10 @@ describe('Orders sharding', () => {
       const shardOperations =
         secondDatabase().getRepository(OrderOperationEntity);
       releaseUnavailable = true;
-      await expect(orders.cancel(retry.id, newUser)).rejects.toThrow();
+      const cancel = moduleRef.get(CancelOrderHandler);
+      await expect(
+        cancel.execute(new CancelOrderCommand(retry.id, newUser)),
+      ).rejects.toThrow();
       expect(await shardOperations.existsBy({ id: retry.id })).toBe(true);
       releaseUnavailable = false;
       await orders.recoverOperations();

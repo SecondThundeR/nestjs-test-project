@@ -5,7 +5,6 @@ import type { EventBus } from '@nestjs/cqrs';
 import type { OrderEntity } from '../entities/order.entity.js';
 import type { OrdersService } from '../orders.service.js';
 import {
-  CancelOrderCommand,
   CaptureByPaymentIdCommand,
   CapturePaymentCommand,
   CreateOrderCommand,
@@ -13,13 +12,11 @@ import {
   UpdateOrderStatusCommand,
 } from './commands.js';
 import {
-  OrderCancelledEvent,
   OrderCreatedEvent,
   OrderPaidEvent,
   OrderStatusChangedEvent,
 } from './events.js';
 import {
-  CancelOrderHandler,
   CaptureByPaymentIdHandler,
   CapturePaymentHandler,
   CreateOrderHandler,
@@ -39,7 +36,6 @@ function createServiceMock() {
     pay: vi.fn(),
     capturePayment: vi.fn(),
     captureByPaymentId: vi.fn(),
-    cancel: vi.fn(),
   };
 }
 
@@ -108,25 +104,6 @@ describe('orders cqrs handlers', () => {
     expect(orders.updateStatus).toHaveBeenCalledWith('o1', OrderStatus.SHIPPED);
     expect(eventBus.publish).toHaveBeenCalledWith(
       new OrderStatusChangedEvent(result),
-    );
-  });
-
-  it('CancelOrderHandler delegates to OrdersService.cancel and publishes OrderCancelledEvent', async () => {
-    const orders = createServiceMock();
-    const eventBus = createEventBusMock();
-    const result = { id: 'o1', status: OrderStatus.CANCELLED } as OrderEntity;
-    orders.cancel.mockResolvedValue(result);
-    const handler = new CancelOrderHandler(
-      asService(orders),
-      asEventBus(eventBus),
-    );
-
-    await expect(
-      handler.execute(new CancelOrderCommand('o1', 'u1')),
-    ).resolves.toBe(result);
-    expect(orders.cancel).toHaveBeenCalledWith('o1', 'u1');
-    expect(eventBus.publish).toHaveBeenCalledWith(
-      new OrderCancelledEvent(result),
     );
   });
 

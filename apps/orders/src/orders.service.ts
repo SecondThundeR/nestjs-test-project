@@ -33,7 +33,7 @@ import {
   ORDERS_SHARD_1_CONNECTION,
   prefersShardOne,
 } from './orders-sharding.js';
-import { cancellationOperation } from './cancellation-operation.js';
+import { cancellationOperation } from './cqrs/cancel-order/cancellation-operation.js';
 import {
   PAYPAL_ALREADY_REFUNDED_STATUS,
   PaypalService,
@@ -453,8 +453,8 @@ export class OrdersService {
     this.logger.log(`Capturing PayPal payment for order ${id}`);
 
     await this.startOperation(id, 'capture', userId);
-    await this.processOperation(id);
-    return this.ordersForId(id).findOneByOrFail({ id });
+    await this.runPendingOrderStep(id);
+    return this.findOperationResult(id);
   }
 
   async captureByPaymentId(paymentId: string): Promise<OrderEntity> {
@@ -479,13 +479,21 @@ export class OrdersService {
     return this.capturePayment(order.id);
   }
 
-  async cancel(id: string, userId?: string): Promise<OrderEntity> {
+  startCancellation(id: string, userId?: string) {
     this.logger.log(`Cancelling order ${id}`);
 
-    await this.startOperation(id, 'cancel', userId);
-    // Refund and stock release are separate durable steps.
-    await this.processOperation(id);
-    await this.processOperation(id);
+    return this.startOperation(id, 'cancel', userId);
+  }
+
+  refundCancelledOrder(id: string): Promise<void> {
+    return this.runPendingOrderStep(id, 'refund');
+  }
+
+  releaseCancelledOrderStock(id: string): Promise<void> {
+    return this.runPendingOrderStep(id, 'release');
+  }
+
+  findOperationResult(id: string): Promise<OrderEntity> {
     return this.ordersForId(id).findOneByOrFail({ id });
   }
 
@@ -493,49 +501,50 @@ export class OrdersService {
     id: string,
     action: 'capture' | 'cancel',
     userId?: string,
-  ): Promise<void> {
-    const order = await this.ordersForId(id).manager.transaction(
-      async (manager) => {
-        const orders = manager.getRepository(OrderEntity);
-        const order = await orders.findOne({
-          where: { id },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!order || (userId !== undefined && order.userId !== userId)) {
-          throw RpcErrors.notFound(`Order ${id} not found`);
+  ) {
+    const { order, refundRequired } = await this.ordersForId(
+      id,
+    ).manager.transaction(async (manager) => {
+      const orders = manager.getRepository(OrderEntity);
+      const order = await orders.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!order || (userId !== undefined && order.userId !== userId)) {
+        throw RpcErrors.notFound(`Order ${id} not found`);
+      }
+      const operations = manager.getRepository(OrderOperationEntity);
+      const existing = await operations.findOneBy({ id });
+      if (existing) {
+        const same =
+          action === 'capture'
+            ? existing.kind === 'capture'
+            : existing.kind === 'refund' || existing.kind === 'release';
+        if (!same)
+          throw RpcErrors.conflict('Another order operation is pending');
+        return { order, refundRequired: existing.kind === 'refund' };
+      }
+      if (action === 'capture') {
+        if (order.status === OrderStatus.PAID)
+          return { order, refundRequired: false };
+        if (order.status !== OrderStatus.PENDING || !order.paymentId) {
+          throw RpcErrors.badRequest('Order is not pending or has no payment');
         }
-        const operations = manager.getRepository(OrderOperationEntity);
-        const existing = await operations.findOneBy({ id });
-        if (existing) {
-          const same =
-            action === 'capture'
-              ? existing.kind === 'capture'
-              : existing.kind === 'refund' || existing.kind === 'release';
-          if (!same)
-            throw RpcErrors.conflict('Another order operation is pending');
-          return order;
+        await operations.insert({ id, kind: 'capture' });
+      } else {
+        const kind = cancellationOperation(order);
+        if (kind === 'release') {
+          // Status and the release job commit together.
+          await orders.update(id, { status: OrderStatus.CANCELLED });
+          order.status = OrderStatus.CANCELLED;
         }
-        if (action === 'capture') {
-          if (order.status === OrderStatus.PAID) return order;
-          if (order.status !== OrderStatus.PENDING || !order.paymentId) {
-            throw RpcErrors.badRequest(
-              'Order is not pending or has no payment',
-            );
-          }
-          await operations.insert({ id, kind: 'capture' });
-        } else {
-          const kind = cancellationOperation(order);
-          if (kind === 'release') {
-            // Status and the release job commit together.
-            await orders.update(id, { status: OrderStatus.CANCELLED });
-            order.status = OrderStatus.CANCELLED;
-          }
-          await operations.insert({ id, kind });
-        }
-        return order;
-      },
-    );
+        await operations.insert({ id, kind });
+        return { order, refundRequired: kind === 'refund' };
+      }
+      return { order, refundRequired: false };
+    });
     await this.invalidate(order);
+    return { refundRequired };
   }
 
   @Cron('*/30 * * * * *', { waitForCompletion: true })
@@ -558,7 +567,7 @@ export class OrdersService {
         });
       for (const operation of operations) {
         try {
-          await this.processOperation(operation.id);
+          await this.runPendingOrderStep(operation.id);
           const order = await repository.findOneByOrFail({ id: operation.id });
           if (
             operation.kind === 'capture' &&
@@ -584,7 +593,10 @@ export class OrdersService {
     }
   }
 
-  private async processOperation(id: string): Promise<void> {
+  private async runPendingOrderStep(
+    id: string,
+    expectedKind?: 'refund' | 'release',
+  ): Promise<void> {
     const updated = await this.ordersForId(id).manager.transaction(
       async (manager) => {
         // All writers lock orders first. Holding this lock fences workers across
@@ -597,7 +609,8 @@ export class OrdersService {
         if (!order) throw RpcErrors.notFound(`Order ${id} not found`);
         const operations = manager.getRepository(OrderOperationEntity);
         const operation = await operations.findOneBy({ id });
-        if (!operation) return order;
+        if (!operation || (expectedKind && operation.kind !== expectedKind))
+          return order;
         if (operation.kind === 'capture') {
           const payment = await this.paypal.captureOrder(order.paymentId!);
           if (payment.status !== PAYPAL_COMPLETED_STATUS) {

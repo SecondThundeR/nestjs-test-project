@@ -7,8 +7,8 @@ import {
 } from '@nestjs/cqrs';
 
 import { OrdersService } from '../orders.service.js';
+import { CancelOrderHandler } from './cancel-order/cancel-order.handler.js';
 import {
-  CancelOrderCommand,
   CaptureByPaymentIdCommand,
   CapturePaymentCommand,
   CreateOrderCommand,
@@ -16,7 +16,6 @@ import {
   UpdateOrderStatusCommand,
 } from './commands.js';
 import {
-  OrderCancelledEvent,
   OrderCreatedEvent,
   OrderPaidEvent,
   OrderStatusChangedEvent,
@@ -51,20 +50,6 @@ export class UpdateOrderStatusHandler implements ICommandHandler<UpdateOrderStat
   async execute({ id, status }: UpdateOrderStatusCommand) {
     const order = await this.orders.updateStatus(id, status);
     this.eventBus.publish(new OrderStatusChangedEvent(order));
-    return order;
-  }
-}
-
-@CommandHandler(CancelOrderCommand)
-export class CancelOrderHandler implements ICommandHandler<CancelOrderCommand> {
-  constructor(
-    private readonly orders: OrdersService,
-    private readonly eventBus: EventBus,
-  ) {}
-
-  async execute({ id, userId }: CancelOrderCommand) {
-    const order = await this.orders.cancel(id, userId);
-    this.eventBus.publish(new OrderCancelledEvent(order));
     return order;
   }
 }

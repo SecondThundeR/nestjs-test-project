@@ -12,6 +12,7 @@ import {
   reserveStockSchema,
   releaseStockSchema,
 } from '@app/domains';
+import type { EventBus } from '@nestjs/cqrs';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { defer, of, throwError } from 'rxjs';
@@ -23,6 +24,8 @@ import { ProductEntity } from '../../products/src/entities/product.entity.js';
 import { StockReservationEntity } from '../../products/src/entities/stock-reservation.entity.js';
 import { productsMigrations } from '../../products/src/migrations/index.js';
 import { ProductsService } from '../../products/src/products.service.js';
+import { CancelOrderHandler } from '../src/cqrs/cancel-order/cancel-order.handler.js';
+import { CancelOrderCommand } from '../src/cqrs/commands.js';
 import { OrderEntity } from '../src/entities/order.entity.js';
 import { StockIntentEntity } from '../src/entities/stock-intent.entity.js';
 import { ordersMigrations } from '../src/migrations/index.js';
@@ -136,6 +139,13 @@ describe('Stock recovery (PostgreSQL)', () => {
     onTestFinished(() => module.close());
     return module.get(OrdersService);
   }
+  function cancel(worker: OrdersService, id: string) {
+    const eventBus = { publish: vi.fn() } as unknown as EventBus;
+    return new CancelOrderHandler(worker, eventBus).execute(
+      new CancelOrderCommand(id),
+    );
+  }
+
   async function startPaypalFixture(handlePaymentRequest: RequestListener) {
     const server = createServer((request, response) => {
       if (request.url === '/v1/oauth2/token' && request.method === 'POST') {
@@ -218,7 +228,7 @@ describe('Stock recovery (PostgreSQL)', () => {
       expect(
         await db.getRepository(OrderEntity).findOneBy({ id: order.id }),
       ).toMatchObject({ status: OrderStatus.PENDING, captureId: null });
-      await expect(worker.cancel(order.id)).rejects.toThrow(
+      await expect(cancel(worker, order.id)).rejects.toThrow(
         'Another order operation is pending',
       );
 
@@ -261,7 +271,7 @@ describe('Stock recovery (PostgreSQL)', () => {
     });
 
     const worker = await createWorker(newAdapter());
-    await expect(worker.cancel(order.id)).rejects.toBeInstanceOf(TypeError);
+    await expect(cancel(worker, order.id)).rejects.toBeInstanceOf(TypeError);
     expect(refunds.size).toBe(1);
     expect(
       await db.getRepository(OrderOperationEntity).findOneBy({ id: order.id }),
@@ -292,7 +302,7 @@ describe('Stock recovery (PostgreSQL)', () => {
     await service.pay(order.id);
     await service.capturePayment(order.id);
     paypal.refundCapture.mockRejectedValueOnce(new Error('response lost'));
-    await expect(service.cancel(order.id)).rejects.toThrow('response lost');
+    await expect(cancel(service, order.id)).rejects.toThrow('response lost');
     await expect(
       service.updateStatus(order.id, OrderStatus.SHIPPED),
     ).rejects.toThrow('Another order operation is pending');
@@ -363,7 +373,9 @@ describe('Stock recovery (PostgreSQL)', () => {
       `ALTER TABLE order_operations ADD CONSTRAINT test_no_release CHECK (kind <> 'release')`,
     );
     try {
-      await expect(service.cancel(order.id)).rejects.toThrow('test_no_release');
+      await expect(cancel(service, order.id)).rejects.toThrow(
+        'test_no_release',
+      );
       expect(
         await db.getRepository(OrderEntity).findOneBy({ id: order.id }),
       ).toMatchObject({ status: OrderStatus.PENDING });
