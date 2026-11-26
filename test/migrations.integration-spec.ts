@@ -68,7 +68,11 @@ describe('SQL migrations (PostgreSQL)', () => {
       ordersDataSource,
       ['order_operations', 'orders', 'stock_intents'],
     ],
-    ['products', productsDataSource, ['products', 'stock_reservations']],
+    [
+      'products',
+      productsDataSource,
+      ['product_stock', 'products', 'stock_reservations'],
+    ],
     ['users', usersDataSource, ['users']],
   ] as const)(
     'applies the full %s migration chain to an empty database',

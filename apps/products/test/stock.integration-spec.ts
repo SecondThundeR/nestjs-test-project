@@ -1,3 +1,4 @@
+import { ProductStockEntity } from '../src/entities/product-stock.entity.js';
 import { randomUUID } from 'node:crypto';
 import { RpcException } from '@nestjs/microservices';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
@@ -20,14 +21,14 @@ describe('Stock reservations (PostgreSQL)', () => {
       type: 'postgres',
       url: postgres.getConnectionUri(),
       synchronize: false,
-      entities: [ProductEntity, StockReservationEntity],
+      entities: [ProductEntity, StockReservationEntity, ProductStockEntity],
       migrations: productsMigrations,
     });
     await db.initialize();
     await db.runMigrations();
   });
   beforeEach(async () => {
-    await db.query('TRUNCATE products, stock_reservations');
+    await db.query('TRUNCATE products, stock_reservations, product_stock');
     service = new ProductsService(
       db.getRepository(ProductEntity),
       cache('products').service,
@@ -129,6 +130,91 @@ describe('Stock reservations (PostgreSQL)', () => {
       ).stock,
     ).toBe(5);
     expect(await db.getRepository(StockReservationEntity).count()).toBe(0);
+  });
+
+  it('allocates across buckets and restores the exact allocation once', async () => {
+    const product = await service.create({
+      name: 'Popular item',
+      price: 10,
+      stock: 12,
+      stockBuckets: 8,
+    });
+    const dto = {
+      reservationId: randomUUID(),
+      items: [{ productId: product.id, quantity: 9 }],
+    };
+    const buckets = db.getRepository(ProductStockEntity);
+    const balances = async () =>
+      (
+        await buckets.find({
+          where: { productId: product.id },
+          order: { bucket: 'ASC' },
+        })
+      ).map((bucket) => bucket.available);
+
+    const starting = await balances();
+    expect(starting).toEqual([2, 2, 2, 2, 1, 1, 1, 1]);
+    await Promise.all([service.reserveStock(dto), service.reserveStock(dto)]);
+    expect((await service.findOne(product.id)).stock).toBe(3);
+    const reservation = await db
+      .getRepository(StockReservationEntity)
+      .findOneByOrFail({ id: dto.reservationId });
+    expect(reservation.allocations).toHaveLength(5);
+
+    await Promise.all([
+      service.releaseStock({ reservationId: dto.reservationId }),
+      service.releaseStock({ reservationId: dto.reservationId }),
+    ]);
+    expect(await balances()).toEqual(starting);
+    expect((await service.findMany([product.id]))[0].stock).toBe(12);
+  });
+
+  it('keeps pre-existing reservations releasable after enabling buckets', async () => {
+    const product = await service.create({
+      name: 'Existing item',
+      price: 10,
+      stock: 12,
+    });
+    const dto = {
+      reservationId: randomUUID(),
+      items: [{ productId: product.id, quantity: 3 }],
+    };
+    await service.reserveStock(dto);
+    expect((await service.update(product.id, { stockBuckets: 8 })).stock).toBe(
+      9,
+    );
+    expect(
+      (await service.update(product.id, { stockBuckets: 8, stock: 10 })).stock,
+    ).toBe(10);
+    await service.releaseStock({ reservationId: dto.reservationId });
+    expect((await service.findOne(product.id)).stock).toBe(13);
+    expect(
+      await db
+        .getRepository(ProductStockEntity)
+        .countBy({ productId: product.id }),
+    ).toBe(8);
+  });
+
+  it('does not oversell a distributed product under concurrent reservations', async () => {
+    const product = await service.create({
+      name: 'Last items',
+      price: 10,
+      stock: 7,
+      stockBuckets: 8,
+    });
+    const attempts = await Promise.allSettled(
+      Array.from({ length: 14 }, () =>
+        service.reserveStock({
+          reservationId: randomUUID(),
+          items: [{ productId: product.id, quantity: 1 }],
+        }),
+      ),
+    );
+    expect(
+      attempts.filter((result) => result.status === 'fulfilled'),
+    ).toHaveLength(7);
+    expect((await service.findOne(product.id)).stock).toBe(0);
+    expect(await db.getRepository(StockReservationEntity).count()).toBe(7);
   });
 
   it('deduplicates concurrent reserve and release requests', async () => {

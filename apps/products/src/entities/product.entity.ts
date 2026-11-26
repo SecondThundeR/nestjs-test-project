@@ -1,9 +1,11 @@
 import {
+  AfterLoad,
   Column,
   CreateDateColumn,
   Entity,
   PrimaryColumn,
   UpdateDateColumn,
+  VirtualColumn,
 } from 'typeorm';
 
 import {
@@ -32,6 +34,29 @@ export class ProductEntity implements Product {
 
   @Column('int', { default: 0 })
   stock!: number;
+
+  @Column({ type: 'boolean', default: false, select: false })
+  stockDistributed!: boolean;
+
+  @VirtualColumn({
+    type: 'jsonb',
+    query: (alias) => `CASE WHEN ${alias}."stockDistributed" THEN (
+      SELECT jsonb_build_object('stock', sum("available"), 'updatedAt', max("updatedAt"))
+      FROM "product_stock" WHERE "productId" = ${alias}."id"
+    ) END`,
+  })
+  private bucketState?: { stock: number; updatedAt: string } | null;
+
+  @AfterLoad()
+  private loadBucketStock(): void {
+    if (this.bucketState) {
+      this.stock = this.bucketState.stock;
+      const stockUpdatedAt = new Date(this.bucketState.updatedAt).toISOString();
+      this.updatedAt =
+        this.updatedAt > stockUpdatedAt ? this.updatedAt : stockUpdatedAt;
+    }
+    delete this.bucketState;
+  }
 
   @CreateDateColumn({ type: 'timestamptz', transformer: isoTransformer })
   createdAt!: string;

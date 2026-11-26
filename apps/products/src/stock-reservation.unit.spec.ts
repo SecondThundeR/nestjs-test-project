@@ -39,9 +39,10 @@ function setup(
   };
   const products = {
     createQueryBuilder: vi.fn(() => update),
-    increment: vi.fn().mockResolvedValue(undefined),
+    increment: vi.fn().mockResolvedValue({ affected: 1 }),
   };
   const manager = {
+    query: vi.fn().mockResolvedValue([]),
     getRepository: (
       entity: typeof StockReservationEntity | typeof ProductEntity,
     ) => (entity === StockReservationEntity ? reservations : products),
@@ -72,14 +73,18 @@ describe('stock reservation decisions', () => {
       status: 'pending',
     });
     expect(update.where.mock.calls.map(([, params]) => params)).toEqual([
-      { id: 'a', quantity: 1 },
-      { id: 'b', quantity: 2 },
+      { productId: 'a', quantity: 1 },
+      { productId: 'b', quantity: 2 },
     ]);
     const patch = update.set.mock.calls[0][0] as { stock: () => string };
     expect(patch.stock()).toBe('"stock" - :quantity');
     expect(reservations.update).toHaveBeenCalledWith('order', {
       status: 'reserved',
+      allocations: null,
     });
+    expect(reservations.update.mock.invocationCallOrder[0]).toBeLessThan(
+      update.execute.mock.invocationCallOrder[0],
+    );
     expect(store.has('product:a')).toBe(false);
   });
 
@@ -110,12 +115,12 @@ describe('stock reservation decisions', () => {
   );
 
   it('aborts the reserve when a debit updates no row', async () => {
-    const { service, update, reservations } = setup('pending');
+    const { service, update } = setup('pending');
     update.execute.mockResolvedValueOnce({ affected: 0 });
     await expect(service.reserveStock(dto)).rejects.toThrow(
       'has insufficient stock',
     );
-    expect(reservations.update).not.toHaveBeenCalled();
+    expect(update.execute).toHaveBeenCalledTimes(1);
   });
 
   it('records a tombstone for a missing reservation and does not restock an already released reserve', async () => {
@@ -141,8 +146,8 @@ describe('stock reservation decisions', () => {
       items,
     });
     expect(products.increment.mock.calls).toEqual([
-      [{ id: 'a' }, 'stock', 1],
-      [{ id: 'b' }, 'stock', 2],
+      [{ id: 'a', stockDistributed: false }, 'stock', 1],
+      [{ id: 'b', stockDistributed: false }, 'stock', 2],
     ]);
     expect(reservations.update).toHaveBeenCalledWith('order', {
       status: 'released',

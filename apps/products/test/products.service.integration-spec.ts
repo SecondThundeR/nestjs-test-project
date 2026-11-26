@@ -16,6 +16,7 @@ describe('ProductsService', () => {
   const database = usePostgresTestDatabase('products_service', source, [
     'products',
     'stock_reservations',
+    'product_stock',
   ]);
   const cache = useRedisTestCaches('products-service', 'products');
 

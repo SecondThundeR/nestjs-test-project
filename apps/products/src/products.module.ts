@@ -10,6 +10,7 @@ import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { StockReservationEntity } from './entities/stock-reservation.entity.js';
+import { ProductStockEntity } from './entities/product-stock.entity.js';
 import { ProductEntity } from './entities/product.entity.js';
 import { productsMigrations } from './migrations/index.js';
 import { ProductsController } from './products.controller.js';
@@ -34,7 +35,7 @@ import { ProductsService } from './products.service.js';
       useFactory: () =>
         buildDatabaseOptions(
           'PRODUCTS',
-          [ProductEntity, StockReservationEntity],
+          [ProductEntity, StockReservationEntity, ProductStockEntity],
           productsMigrations,
         ),
     }),

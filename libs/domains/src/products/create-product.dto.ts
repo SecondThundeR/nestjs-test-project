@@ -11,6 +11,10 @@ export const createProductSchema = z.strictObject({
     .nonnegative()
     .multipleOf(0.01)
     .meta({ description: 'Price per unit (USD)', example: 179.99 }),
+  stockBuckets: z
+    .literal(8)
+    .optional()
+    .meta({ description: 'Enable eight stock buckets for a popular product' }),
   stock: z.int().nonnegative().optional().meta({ default: 0, example: 50 }),
 });
 

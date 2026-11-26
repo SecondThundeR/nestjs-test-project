@@ -1,3 +1,4 @@
+import { ProductStockEntity } from '../../products/src/entities/product-stock.entity.js';
 import { OrderOperationEntity } from '../src/entities/order-operation.entity.js';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -63,7 +64,7 @@ describe('Stock recovery (PostgreSQL)', () => {
       type: 'postgres',
       url: productsPostgres.getConnectionUri(),
       synchronize: false,
-      entities: [ProductEntity, StockReservationEntity],
+      entities: [ProductEntity, StockReservationEntity, ProductStockEntity],
       migrations: productsMigrations,
     });
     await productsDb.initialize();
@@ -71,7 +72,9 @@ describe('Stock recovery (PostgreSQL)', () => {
   });
   beforeEach(async () => {
     await db.query('TRUNCATE order_operations, orders, stock_intents');
-    await productsDb.query('TRUNCATE products, stock_reservations');
+    await productsDb.query(
+      'TRUNCATE products, stock_reservations, product_stock',
+    );
     paypal.createOrder
       .mockReset()
       .mockResolvedValue({ id: 'pp-1', status: 'CREATED', approveUrl: null });
