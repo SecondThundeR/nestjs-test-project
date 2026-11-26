@@ -173,6 +173,7 @@ it('adds the Orders replica to runtime options while keeping migration and defau
   });
 
   expect(buildDatabaseOptions('ORDERS', [])).toMatchObject({
+    connectTimeoutMS: 1500,
     replication: {
       defaultMode: 'master',
       master: { host: 'orders-db', port: 5534 },

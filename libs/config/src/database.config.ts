@@ -42,6 +42,7 @@ export function buildDatabaseOptions(
   const master = connectionParams(service);
   return {
     ...options,
+    connectTimeoutMS: 1500,
     replication: {
       defaultMode: 'master',
       master,

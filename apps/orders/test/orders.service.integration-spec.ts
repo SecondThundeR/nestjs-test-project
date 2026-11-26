@@ -249,6 +249,49 @@ describe('OrdersService', () => {
   });
 
   describe('findPage', () => {
+    it.each([
+      ['ECONNREFUSED', true],
+      ['42703', false],
+    ])(
+      'retries on primary only for a replica connection error (%s)',
+      async (code, retry) => {
+        const order = await createOrder();
+        const source = database();
+        const original = source.createQueryRunner.bind(source);
+        const failure = Object.assign(new Error('Replica query failed'), {
+          code,
+        });
+        const createRunner = vi
+          .spyOn(source, 'createQueryRunner')
+          .mockImplementation((mode) => {
+            const runner = original(mode);
+            if (mode === 'slave')
+              vi.spyOn(runner, 'connect').mockRejectedValueOnce(failure);
+            return runner;
+          });
+        const replicated = source.driver.isReplicated;
+        source.driver.isReplicated = true;
+
+        try {
+          const expected = retry
+            ? {
+                status: 'fulfilled',
+                value: { items: [order], nextCursor: null },
+              }
+            : { status: 'rejected', reason: failure };
+          await expect(
+            Promise.allSettled([service.findPage({ userId: USER, limit: 20 })]),
+          ).resolves.toEqual([expected]);
+          expect(createRunner.mock.calls.map(([mode]) => mode)).toEqual(
+            retry ? ['slave', 'master'] : ['slave'],
+          );
+        } finally {
+          source.driver.isReplicated = replicated;
+          createRunner.mockRestore();
+        }
+      },
+    );
+
     it('paginates only the owner orders across ties and sub-millisecond timestamps', async () => {
       await database().query(
         `INSERT INTO "orders" ("id", "userId", "shippingAddress", "createdAt")

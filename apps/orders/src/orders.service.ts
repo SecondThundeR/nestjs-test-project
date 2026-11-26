@@ -23,7 +23,7 @@ import type { ClientProxy } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { firstValueFrom, timeout } from 'rxjs';
 import { Cron } from '@nestjs/schedule';
-import { LessThanOrEqual, Repository } from 'typeorm';
+import { LessThanOrEqual, type ReplicationMode, Repository } from 'typeorm';
 
 import { StockIntentEntity } from './entities/stock-intent.entity.js';
 import { OrderEntity } from './entities/order.entity.js';
@@ -38,6 +38,38 @@ import {
   PAYPAL_ALREADY_REFUNDED_STATUS,
   PaypalService,
 } from './paypal/paypal.service.js';
+
+const REPLICA_CONNECTION_ERRORS = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'EPIPE',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  '57P01',
+  '57P02',
+  '57P03',
+]);
+
+function isReplicaConnectionError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if ('code' in error && typeof error.code === 'string') {
+    return (
+      REPLICA_CONNECTION_ERRORS.has(error.code) || error.code.startsWith('08')
+    );
+  }
+
+  // node-postgres also reports lost sockets and connection timeouts without a code.
+  return [
+    'Connection terminated unexpectedly',
+    'Connection terminated',
+    'Connection terminated due to connection timeout',
+    'timeout exceeded when trying to connect',
+  ].includes(error.message);
+}
 
 const PAYPAL_COMPLETED_STATUS = 'COMPLETED';
 
@@ -265,13 +297,26 @@ export class OrdersService {
     });
   }
 
-  async findPage({
-    userId,
-    limit,
-    cursor,
-  }: OrderPagePayload): Promise<OrderPage> {
-    const repository = await this.ordersForUser(userId);
-    const runner = repository.manager.connection.createQueryRunner('slave');
+  async findPage(payload: OrderPagePayload): Promise<OrderPage> {
+    const repository = await this.ordersForUser(payload.userId);
+    if (!repository.manager.connection.driver.isReplicated) {
+      return this.readPage(repository, payload, 'master');
+    }
+
+    try {
+      return await this.readPage(repository, payload, 'slave');
+    } catch (error) {
+      if (!isReplicaConnectionError(error)) throw error;
+      return this.readPage(repository, payload, 'master');
+    }
+  }
+
+  private async readPage(
+    repository: Repository<OrderEntity>,
+    { userId, limit, cursor }: OrderPagePayload,
+    mode: ReplicationMode,
+  ): Promise<OrderPage> {
+    const runner = repository.manager.connection.createQueryRunner(mode);
     try {
       const query = repository
         .createQueryBuilder('orders', runner)
