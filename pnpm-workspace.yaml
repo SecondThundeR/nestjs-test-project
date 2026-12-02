@@ -1,5 +1,8 @@
 overrides:
   'openapi-validator>axios': '0.35.0'
+  'archiver-utils@5.0.2>glob': '15.0.0'
+  '@rspack/binding-wasm32-wasi@2.3.5>@emnapi/core': '2.0.0-beta.3'
+  '@rspack/binding-wasm32-wasi@2.3.5>@emnapi/runtime': '2.0.0-beta.3'
 
 allowBuilds:
   cpu-features: false
@@ -10,35 +13,4 @@ allowBuilds:
   fsevents: true
 
 minimumReleaseAgeExclude:
-  - '@oxlint/binding-android-arm-eabi@1.94.0'
-  - '@oxlint/binding-android-arm64@1.94.0'
-  - '@oxlint/binding-darwin-arm64@1.94.0'
-  - '@oxlint/binding-darwin-x64@1.94.0'
-  - '@oxlint/binding-freebsd-x64@1.94.0'
-  - '@oxlint/binding-linux-arm-gnueabihf@1.94.0'
-  - '@oxlint/binding-linux-arm-musleabihf@1.94.0'
-  - '@oxlint/binding-linux-arm64-gnu@1.94.0'
-  - '@oxlint/binding-linux-arm64-musl@1.94.0'
-  - '@oxlint/binding-linux-ppc64-gnu@1.94.0'
-  - '@oxlint/binding-linux-riscv64-gnu@1.94.0'
-  - '@oxlint/binding-linux-riscv64-musl@1.94.0'
-  - '@oxlint/binding-linux-s390x-gnu@1.94.0'
-  - '@oxlint/binding-linux-x64-gnu@1.94.0'
-  - '@oxlint/binding-linux-x64-musl@1.94.0'
-  - '@oxlint/binding-openharmony-arm64@1.94.0'
-  - '@oxlint/binding-win32-arm64-msvc@1.94.0'
-  - '@oxlint/binding-win32-ia32-msvc@1.94.0'
-  - '@oxlint/binding-win32-x64-msvc@1.94.0'
-  - oxlint@1.94.0
-  - '@vitest/coverage-v8@5.1.1'
-  - '@vitest/mocker@5.1.1'
-  - '@vitest/spy@5.1.1'
-  - vitest@5.1.1
-  - '@nestjs/cli@12.0.15'
-  - '@nestjs/schematics@12.0.16'
-  - mongodb@7.9.1
-  - '@nestjs/common@12.6.0'
-  - '@nestjs/core@12.6.0'
-  - '@nestjs/microservices@12.6.0'
-  - '@nestjs/platform-express@12.6.0'
-  - '@nestjs/testing@12.6.0'
+  - concurrently@10.1.0

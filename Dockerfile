@@ -1,8 +1,8 @@
-FROM node:24.22.3-alpine AS builder
+FROM node:26.14.0-alpine AS builder
 WORKDIR /app
 
 RUN apk add --no-cache python3 make g++
-RUN npm install --global pnpm@12.21.0
+RUN npm install --global pnpm@12.25.1
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
@@ -15,7 +15,7 @@ RUN find node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.c
 # Match the Alpine release used by the Node builder, without its package managers
 # and development headers. Copy the same Node binary used to build native addons.
 FROM alpine:3.24.4 AS runner
-RUN apk add --no-cache libstdc++ \
+RUN apk add --no-cache libatomic libstdc++ \
     && addgroup -S -g 1000 node \
     && adduser -S -D -u 1000 -G node node
 COPY --from=builder /usr/local/bin/node /usr/local/bin/node
