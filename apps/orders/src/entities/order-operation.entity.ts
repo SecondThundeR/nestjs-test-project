@@ -21,6 +21,9 @@ export class OrderOperationEntity {
   @Column({ type: 'timestamptz', default: () => 'now()' })
   nextAttemptAt!: Date;
 
+  @Column({ type: 'boolean', default: true })
+  publishCancellation!: boolean;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 }

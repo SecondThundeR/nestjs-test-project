@@ -28,6 +28,7 @@ import { ordersMigrations } from './migrations/index.js';
 import { OrdersController } from './orders.controller.js';
 import { ORDERS_SHARD_1_CONNECTION } from './orders-sharding.js';
 import { OrderRepositories } from './order-repositories.js';
+import { OrderOperations } from './order-operations.js';
 import { OrdersService } from './orders.service.js';
 import { PaypalService } from './paypal/paypal.service.js';
 
@@ -109,6 +110,7 @@ const secondShard = process.env.ORDERS_SHARD_1_DB_HOST
   providers: [
     OrderRepositories,
     OrdersService,
+    OrderOperations,
     PaypalService,
     ...ordersHandlers,
     ...ordersEventHandlers,

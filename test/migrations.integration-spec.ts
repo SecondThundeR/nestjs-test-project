@@ -115,8 +115,12 @@ describe('SQL migrations (PostgreSQL)', () => {
       { id: 'cancelled-order', status: 'CANCELLED' },
     ]);
     expect(
-      await database.query('SELECT id, kind FROM order_operations'),
-    ).toEqual([{ id: 'cancelled-order', kind: 'release' }]);
+      await database.query(
+        'SELECT id, kind, "publishCancellation" FROM order_operations',
+      ),
+    ).toEqual([
+      { id: 'cancelled-order', kind: 'release', publishCancellation: true },
+    ]);
   });
 
   it('assigns the default regular role to an existing user', async () => {

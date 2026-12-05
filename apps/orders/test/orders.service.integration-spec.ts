@@ -61,6 +61,7 @@ import {
   FindOrdersPageQuery,
 } from '../src/cqrs/queries.js';
 import { OrderRepositories } from '../src/order-repositories.js';
+import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
@@ -133,6 +134,7 @@ describe('Order operations and recovery', () => {
       providers: [
         OrderRepositories,
         OrdersService,
+        OrderOperations,
         FindOneOrderHandler,
         FindAllOrdersHandler,
         FindOrdersPageHandler,
@@ -685,7 +687,7 @@ describe('Order operations and recovery', () => {
           .findOneBy({ id: order.id }),
       ).toMatchObject({ kind: 'capture' });
       paypal.captureOrder.mockResolvedValue(makePaypalCapture());
-      await service.recoverOperations();
+      await moduleRef.get(OrderOperations).recoverOperations();
       await expect(findOne(order.id)).resolves.toMatchObject({
         status: OrderStatus.PAID,
       });
@@ -865,7 +867,7 @@ describe('Order operations and recovery', () => {
       ).toMatchObject({ kind: 'release' });
       expect(paypal.refundCapture).toHaveBeenCalledWith('cap-1');
       productsClient.send.mockReturnValue(of({ success: true }));
-      await service.recoverOperations();
+      await moduleRef.get(OrderOperations).recoverOperations();
       expect(paypal.refundCapture).toHaveBeenCalledTimes(1);
       expect(await database().getRepository(OrderOperationEntity).count()).toBe(
         0,
@@ -956,13 +958,13 @@ describe('Order operations and recovery', () => {
       [
         'stock',
         StockIntentEntity,
-        (worker: OrdersService) => worker.recoverStock(),
+        () => service.recoverStock(),
         'Stock recovery scan failed',
       ],
       [
         'operations',
         OrderOperationEntity,
-        (worker: OrdersService) => worker.recoverOperations(),
+        () => moduleRef.get(OrderOperations).recoverOperations(),
         'Order operation scan failed',
       ],
     ] as const)(
@@ -975,7 +977,7 @@ describe('Order operations and recovery', () => {
         const log = vi
           .spyOn(Logger.prototype, 'error')
           .mockImplementation(() => undefined);
-        await recover(service);
+        await recover();
         expect(log).toHaveBeenCalledWith(expect.stringContaining(message));
       },
     );
@@ -1033,7 +1035,7 @@ describe('Order operations and recovery', () => {
       const log = vi
         .spyOn(Logger.prototype, 'error')
         .mockImplementation(() => undefined);
-      await service.recoverOperations();
+      await moduleRef.get(OrderOperations).recoverOperations();
       expect(paypal.refundCapture).not.toHaveBeenCalled();
       const pending = await operations.find();
       expect(pending).toHaveLength(1);
@@ -1067,10 +1069,10 @@ describe('Order operations and recovery', () => {
       ]);
       paypal.captureOrder.mockResolvedValue(makePaypalCapture());
       const publish = vi.fn();
-      const worker = new OrdersService(
+      const worker = new OrderOperations(
         moduleRef.get(OrderRepositories),
         moduleRef.get(SERVICE_NAMES.PRODUCTS),
-        moduleRef.get(CacheService),
+        service,
         moduleRef.get(PaypalService),
         { publish } as unknown as EventBus,
       );

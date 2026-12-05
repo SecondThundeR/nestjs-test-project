@@ -41,6 +41,7 @@ import {
   FindOrdersPageQuery,
 } from '../src/cqrs/queries.js';
 import { OrderRepositories } from '../src/order-repositories.js';
+import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
@@ -95,6 +96,7 @@ describe('Orders sharding', () => {
       providers: [
         OrderRepositories,
         OrdersService,
+        OrderOperations,
         FindOneOrderHandler,
         FindAllOrdersHandler,
         FindOrdersPageHandler,
@@ -192,7 +194,7 @@ describe('Orders sharding', () => {
       ).rejects.toThrow();
       expect(await shardOperations.existsBy({ id: retry.id })).toBe(true);
       releaseUnavailable = false;
-      await orders.recoverOperations();
+      await moduleRef.get(OrderOperations).recoverOperations();
       expect(await shardOperations.existsBy({ id: retry.id })).toBe(false);
       expect(await second.findOneByOrFail({ id: retry.id })).toMatchObject({
         status: OrderStatus.CANCELLED,

@@ -32,6 +32,7 @@ import {
   CapturePaymentCommand,
   UpdateOrderStatusCommand,
 } from '../src/cqrs/commands.js';
+import { OrderCancelledEvent, OrderPaidEvent } from '../src/cqrs/events.js';
 import { CreateOrderHandler } from '../src/cqrs/create-order/create-order.handler.js';
 import { PayOrderHandler } from '../src/cqrs/pay-order/pay-order.handler.js';
 import { CapturePaymentHandler } from '../src/cqrs/capture-payment/capture-payment.handler.js';
@@ -41,6 +42,7 @@ import { StockIntentEntity } from '../src/entities/stock-intent.entity.js';
 import { ordersMigrations } from '../src/migrations/index.js';
 import { FindOneOrderHandler } from '../src/cqrs/find-one-order/find-one-order.handler.js';
 import { OrderRepositories } from '../src/order-repositories.js';
+import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
@@ -130,16 +132,19 @@ describe('Stock recovery (PostgreSQL)', () => {
   async function createWorker(
     paymentAdapter: typeof paypal | PaypalService = paypal,
   ) {
+    const publish = vi.fn();
     const module = await Test.createTestingModule({
       providers: [
         OrderRepositories,
         OrdersService,
+        OrderOperations,
         FindOneOrderHandler,
         CreateOrderHandler,
         PayOrderHandler,
         CapturePaymentHandler,
+        CancelOrderHandler,
         UpdateOrderStatusHandler,
-        { provide: EventBus, useValue: { publish: vi.fn() } },
+        { provide: EventBus, useValue: { publish } },
         {
           provide: getRepositoryToken(OrderEntity),
           useValue: db.getRepository(OrderEntity),
@@ -158,19 +163,15 @@ describe('Stock recovery (PostgreSQL)', () => {
     onTestFinished(() => module.close());
     return {
       service: module.get(OrdersService),
+      operations: module.get(OrderOperations),
+      cancel: module.get(CancelOrderHandler),
+      publish,
       create: module.get(CreateOrderHandler),
       pay: module.get(PayOrderHandler),
       capture: module.get(CapturePaymentHandler),
       updateStatus: module.get(UpdateOrderStatusHandler),
     };
   }
-  function cancel(worker: OrdersService, id: string) {
-    const eventBus = { publish: vi.fn() } as unknown as EventBus;
-    return new CancelOrderHandler(worker, eventBus).execute(
-      new CancelOrderCommand(id),
-    );
-  }
-
   async function startPaypalFixture(handlePaymentRequest: RequestListener) {
     const server = createServer((request, response) => {
       if (request.url === '/v1/oauth2/token' && request.method === 'POST') {
@@ -257,11 +258,11 @@ describe('Stock recovery (PostgreSQL)', () => {
       expect(
         await db.getRepository(OrderEntity).findOneBy({ id: order.id }),
       ).toMatchObject({ status: OrderStatus.PENDING, captureId: null });
-      await expect(cancel(failingWorker.service, order.id)).rejects.toThrow(
-        'Another order operation is pending',
-      );
+      await expect(
+        failingWorker.cancel.execute(new CancelOrderCommand(order.id)),
+      ).rejects.toThrow('Another order operation is pending');
 
-      await (await createWorker(newAdapter())).service.recoverOperations();
+      await (await createWorker(newAdapter())).operations.recoverOperations();
       expect(requestIds[0]).toMatch(/^[0-9a-f]{38}$/);
       expect(requestIds).toEqual([requestIds[0], requestIds[0]]);
       expect(
@@ -303,7 +304,7 @@ describe('Stock recovery (PostgreSQL)', () => {
 
     const failingWorker = await createWorker(newAdapter());
     await expect(
-      cancel(failingWorker.service, order.id),
+      failingWorker.cancel.execute(new CancelOrderCommand(order.id)),
     ).rejects.toBeInstanceOf(TypeError);
     expect(refunds.size).toBe(1);
     expect(
@@ -315,11 +316,11 @@ describe('Stock recovery (PostgreSQL)', () => {
     expect(await stock()).toBe(3);
 
     const recoveryWorker = await createWorker(newAdapter());
-    await recoveryWorker.service.recoverOperations();
+    await recoveryWorker.operations.recoverOperations();
     expect(
       await db.getRepository(OrderOperationEntity).findOneBy({ id: order.id }),
     ).toMatchObject({ kind: 'release' });
-    await recoveryWorker.service.recoverOperations();
+    await recoveryWorker.operations.recoverOperations();
     expect(requestIds[0]).toMatch(/^[0-9a-f]{38}$/);
     expect(requestIds).toEqual([requestIds[0], requestIds[0]]);
     expect(refunds.size).toBe(1);
@@ -336,32 +337,60 @@ describe('Stock recovery (PostgreSQL)', () => {
     );
     await worker.pay.execute(new PayOrderCommand(order.id));
     await worker.capture.execute(new CapturePaymentCommand(order.id));
+    worker.publish.mockClear();
     paypal.refundCapture.mockRejectedValueOnce(new Error('response lost'));
-    await expect(cancel(worker.service, order.id)).rejects.toThrow(
-      'response lost',
-    );
+    await expect(
+      worker.cancel.execute(new CancelOrderCommand(order.id)),
+    ).rejects.toThrow('response lost');
     await expect(
       worker.updateStatus.execute(
         new UpdateOrderStatusCommand(order.id, OrderStatus.SHIPPED),
       ),
     ).rejects.toThrow('Another order operation is pending');
     unavailable = true;
-    await worker.service.recoverOperations();
+    await worker.operations.recoverOperations();
     expect(
       await db.getRepository(OrderEntity).findOneBy({ id: order.id }),
     ).toMatchObject({ status: OrderStatus.CANCELLED });
     expect(
       await db.getRepository(OrderOperationEntity).findOneBy({ id: order.id }),
     ).toMatchObject({ kind: 'release' });
-    await worker.service.recoverOperations();
+    await worker.operations.recoverOperations();
     expect(await db.getRepository(OrderOperationEntity).count()).toBe(1);
+    expect(worker.publish).not.toHaveBeenCalled();
     unavailable = false;
     await db
       .getRepository(OrderOperationEntity)
       .update(order.id, { nextAttemptAt: new Date(0) });
-    await worker.service.recoverOperations();
+    await worker.operations.recoverOperations();
     expect(await stock()).toBe(5);
     expect(await db.getRepository(OrderOperationEntity).count()).toBe(0);
+    expect(worker.publish).toHaveBeenCalledExactlyOnceWith(
+      expect.any(OrderCancelledEvent),
+    );
+  });
+
+  it('retries a legacy release without publishing a cancellation event', async () => {
+    const order = await worker.create.execute(
+      new CreateOrderCommand('user', 'address'),
+    );
+    await db.getRepository(OrderEntity).update(order.id, {
+      status: OrderStatus.CANCELLED,
+    });
+    worker.publish.mockClear();
+    unavailable = true;
+    await expect(
+      worker.cancel.execute(new CancelOrderCommand(order.id)),
+    ).rejects.toThrow('offline');
+    expect(await stock()).toBe(3);
+
+    unavailable = false;
+    const recoveringWorker = await createWorker();
+    await recoveringWorker.operations.recoverOperations();
+    expect(await stock()).toBe(5);
+    expect(await db.getRepository(OrderOperationEntity).count()).toBe(0);
+    expect(worker.publish).not.toHaveBeenCalled();
+    expect(recoveringWorker.publish).not.toHaveBeenCalled();
   });
 
   it('serializes two capture requests across concurrent transactions', async () => {
@@ -369,11 +398,15 @@ describe('Stock recovery (PostgreSQL)', () => {
       new CreateOrderCommand('user', 'address'),
     );
     await worker.pay.execute(new PayOrderCommand(order.id));
+    worker.publish.mockClear();
     await Promise.all([
       worker.capture.execute(new CapturePaymentCommand(order.id)),
       worker.capture.execute(new CapturePaymentCommand(order.id)),
     ]);
     expect(paypal.captureOrder).toHaveBeenCalledTimes(1);
+    expect(worker.publish).toHaveBeenCalledExactlyOnceWith(
+      expect.any(OrderPaidEvent),
+    );
     expect(
       await db.getRepository(OrderEntity).findOneBy({ id: order.id }),
     ).toMatchObject({ status: OrderStatus.PAID });
@@ -403,7 +436,7 @@ describe('Stock recovery (PostgreSQL)', () => {
     } finally {
       await db.query('ALTER TABLE orders DROP CONSTRAINT test_no_paid');
     }
-    await worker.service.recoverOperations();
+    await worker.operations.recoverOperations();
     expect(
       await db.getRepository(OrderEntity).findOneBy({ id: order.id }),
     ).toMatchObject({ status: OrderStatus.PAID, captureId: 'cap-1' });
@@ -418,9 +451,9 @@ describe('Stock recovery (PostgreSQL)', () => {
       `ALTER TABLE order_operations ADD CONSTRAINT test_no_release CHECK (kind <> 'release')`,
     );
     try {
-      await expect(cancel(worker.service, order.id)).rejects.toThrow(
-        'test_no_release',
-      );
+      await expect(
+        worker.cancel.execute(new CancelOrderCommand(order.id)),
+      ).rejects.toThrow('test_no_release');
       expect(
         await db.getRepository(OrderEntity).findOneBy({ id: order.id }),
       ).toMatchObject({ status: OrderStatus.PENDING });
