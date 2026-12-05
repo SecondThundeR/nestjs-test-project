@@ -43,6 +43,7 @@ import {
 import { OrderRepositories } from '../src/order-repositories.js';
 import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
+import { PaginatedOrderReads } from '../src/paginated-order-reads.js';
 import { StockIntents } from '../src/stock-intents.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
@@ -102,6 +103,7 @@ describe('Orders sharding', () => {
         FindOneOrderHandler,
         FindAllOrdersHandler,
         FindOrdersPageHandler,
+        PaginatedOrderReads,
         CancelOrderHandler,
         CreateOrderHandler,
         PayOrderHandler,

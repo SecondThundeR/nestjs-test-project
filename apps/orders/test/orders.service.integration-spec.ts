@@ -27,9 +27,13 @@ import { RpcException } from '@nestjs/microservices';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { of, throwError } from 'rxjs';
+import { DataSource } from 'typeorm';
 
 import { useRedisTestCaches } from '../../../test/utils/redis.js';
-import { usePostgresTestDatabase } from '../../../test/utils/postgresql.js';
+import {
+  startTestPostgres,
+  usePostgresTestDatabase,
+} from '../../../test/utils/postgresql.js';
 import source from '../src/data-source.js';
 import {
   makePaypalCapture,
@@ -63,6 +67,7 @@ import {
 import { OrderRepositories } from '../src/order-repositories.js';
 import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
+import { PaginatedOrderReads } from '../src/paginated-order-reads.js';
 import { StockIntents } from '../src/stock-intents.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
@@ -140,6 +145,7 @@ describe('Order operations and recovery', () => {
         FindOneOrderHandler,
         FindAllOrdersHandler,
         FindOrdersPageHandler,
+        PaginatedOrderReads,
         CancelOrderHandler,
         CreateOrderHandler,
         PayOrderHandler,
@@ -336,6 +342,59 @@ describe('Order operations and recovery', () => {
   });
 
   describe('findPage', () => {
+    it(
+      'accepts an empty replica page and falls back when the replica stops',
+      { timeout: 60_000 },
+      async () => {
+        const order = await createOrder();
+        const primary = database().options;
+        if (primary.type !== 'postgres') throw new Error('Expected PostgreSQL');
+        const replica = await startTestPostgres('orders_page_replica');
+        const replicaUrl = replica.getConnectionUri();
+        const replicaSetup = new DataSource({ ...primary, url: replicaUrl });
+        const connection = new DataSource({
+          type: 'postgres',
+          entities: primary.entities,
+          connectTimeoutMS: 1500,
+          replication: {
+            defaultMode: 'master',
+            master: primary,
+            slaves: [{ url: replicaUrl }],
+          },
+        });
+        let replicaStopped = false;
+        try {
+          await replicaSetup.initialize();
+          await replicaSetup.destroy();
+          await connection.initialize();
+          const handler = new FindOrdersPageHandler(
+            new PaginatedOrderReads(
+              new OrderRepositories(connection.getRepository(OrderEntity)),
+            ),
+          );
+          const query = new FindOrdersPageQuery({ userId: USER, limit: 20 });
+
+          await expect(handler.execute(query)).resolves.toEqual({
+            items: [],
+            nextCursor: null,
+          });
+          await replica.stop();
+          replicaStopped = true;
+          await expect(handler.execute(query)).resolves.toEqual({
+            items: [order],
+            nextCursor: null,
+          });
+        } finally {
+          try {
+            if (connection.isInitialized) await connection.destroy();
+            if (replicaSetup.isInitialized) await replicaSetup.destroy();
+          } finally {
+            if (!replicaStopped) await replica.stop();
+          }
+        }
+      },
+    );
+
     it.each([
       ['ECONNREFUSED', true],
       ['42703', false],
