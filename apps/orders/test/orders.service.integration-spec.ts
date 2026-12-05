@@ -63,6 +63,7 @@ import {
 import { OrderRepositories } from '../src/order-repositories.js';
 import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
+import { StockIntents } from '../src/stock-intents.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
 const USER = 'user-1';
@@ -134,6 +135,7 @@ describe('Order operations and recovery', () => {
       providers: [
         OrderRepositories,
         OrdersService,
+        StockIntents,
         OrderOperations,
         FindOneOrderHandler,
         FindAllOrdersHandler,
@@ -927,10 +929,10 @@ describe('Order operations and recovery', () => {
       await expect(create(USER, ADDRESS)).rejects.toThrow(offline.message);
       const intents = database().getRepository(StockIntentEntity);
       expect(await intents.count()).toBe(1);
-      await service.recoverStock();
+      await moduleRef.get(StockIntents).recoverStock();
       expect(await intents.count()).toBe(1);
       productsClient.send.mockReturnValue(of({ success: true }));
-      await service.recoverStock();
+      await moduleRef.get(StockIntents).recoverStock();
       expect(await intents.count()).toBe(0);
     });
 
@@ -939,7 +941,7 @@ describe('Order operations and recovery', () => {
       const intents = database().getRepository(StockIntentEntity);
       await intents.insert({ id: order.id });
       productsClient.send.mockClear();
-      await service.recoverStock();
+      await moduleRef.get(StockIntents).recoverStock();
       expect(await intents.count()).toBe(0);
       expect(productsClient.send).not.toHaveBeenCalled();
     });
@@ -950,7 +952,7 @@ describe('Order operations and recovery', () => {
         { id: 'missing', createdAt: new Date() },
       ]);
       productsClient.send.mockClear();
-      await service.recoverStock();
+      await moduleRef.get(StockIntents).recoverStock();
       expect(productsClient.send).not.toHaveBeenCalled();
     });
 
@@ -958,7 +960,7 @@ describe('Order operations and recovery', () => {
       [
         'stock',
         StockIntentEntity,
-        () => service.recoverStock(),
+        () => moduleRef.get(StockIntents).recoverStock(),
         'Stock recovery scan failed',
       ],
       [

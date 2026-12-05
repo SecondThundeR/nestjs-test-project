@@ -30,6 +30,7 @@ import { ORDERS_SHARD_1_CONNECTION } from './orders-sharding.js';
 import { OrderRepositories } from './order-repositories.js';
 import { OrderOperations } from './order-operations.js';
 import { OrdersService } from './orders.service.js';
+import { StockIntents } from './stock-intents.js';
 import { PaypalService } from './paypal/paypal.service.js';
 
 const orderEntities = [OrderEntity, StockIntentEntity, OrderOperationEntity];
@@ -110,6 +111,7 @@ const secondShard = process.env.ORDERS_SHARD_1_DB_HOST
   providers: [
     OrderRepositories,
     OrdersService,
+    StockIntents,
     OrderOperations,
     PaypalService,
     ...ordersHandlers,

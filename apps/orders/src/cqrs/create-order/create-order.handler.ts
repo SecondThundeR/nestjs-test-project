@@ -4,21 +4,19 @@ import {
   CART_PATTERNS,
   type CartItem,
   type OrderItem,
-  OrderStatus,
   type Product,
   PRODUCT_PATTERNS,
 } from '@app/domains';
-import { type RpcErrorPayload, RpcErrors } from '@app/filters';
+import { RpcErrors } from '@app/filters';
 import { roundPrice } from '@app/utils';
 import { Inject, Logger } from '@nestjs/common';
 import { CommandHandler, EventBus, type ICommandHandler } from '@nestjs/cqrs';
 import type { ClientProxy } from '@nestjs/microservices';
-import { firstValueFrom, timeout } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 
-import { OrderEntity } from '../../entities/order.entity.js';
-import { StockIntentEntity } from '../../entities/stock-intent.entity.js';
-import { OrderRepositories } from '../../order-repositories.js';
+import type { OrderEntity } from '../../entities/order.entity.js';
 import { OrdersService } from '../../orders.service.js';
+import { StockIntents } from '../../stock-intents.js';
 import { CreateOrderCommand } from '../commands.js';
 import { OrderCreatedEvent } from '../events.js';
 
@@ -27,7 +25,7 @@ export class CreateOrderHandler implements ICommandHandler<CreateOrderCommand> {
   private readonly logger = new Logger(CreateOrderHandler.name);
 
   constructor(
-    private readonly repositories: OrderRepositories,
+    private readonly stockIntents: StockIntents,
     private readonly orders: OrdersService,
     @Inject(SERVICE_NAMES.PRODUCTS)
     private readonly productsClient: ClientProxy,
@@ -68,65 +66,12 @@ export class CreateOrderHandler implements ICommandHandler<CreateOrderCommand> {
       `Reserving stock for ${items.length} product(s) on user ${userId}'s order`,
     );
 
-    const { repository, id } = await this.repositories.forNewOrder(userId);
-    const total = items.reduce((sum, { subtotal }) => sum + subtotal, 0);
-    let order: OrderEntity;
-    // Persist recovery work BEFORE contacting Products. The row lock fences
-    // recovery against an in-flight creator, including across Orders replicas.
-    await repository.manager.getRepository(StockIntentEntity).insert({ id });
-    try {
-      order = await repository.manager.transaction(async (manager) => {
-        const intents = manager.getRepository(StockIntentEntity);
-        await intents.findOneOrFail({
-          where: { id },
-          lock: { mode: 'pessimistic_write' },
-        });
-        await firstValueFrom(
-          this.productsClient
-            .send(PRODUCT_PATTERNS.RESERVE_STOCK, {
-              reservationId: id,
-              items: items.map(({ productId, quantity }) => ({
-                productId,
-                quantity,
-              })),
-            })
-            .pipe(timeout(5000)),
-        ).catch((error: unknown) => {
-          // TCP delivers the Products rejection as a plain payload.
-          const payload = error as Partial<RpcErrorPayload> | null;
-          if (
-            payload?.statusCode === 400 &&
-            typeof payload.message === 'string'
-          ) {
-            throw RpcErrors.badRequest(payload.message);
-          }
-          throw error;
-        });
-        const saved = await manager.getRepository(OrderEntity).save(
-          manager.getRepository(OrderEntity).create({
-            id,
-            userId,
-            items,
-            total: roundPrice(total),
-            status: OrderStatus.PENDING,
-            shippingAddress,
-          }),
-        );
-        await intents.delete(id);
-        return saved;
-      });
-    } catch (error) {
-      // If COMMIT succeeded but its acknowledgement was lost, the intent was
-      // deleted atomically with the order: recovery will not release its stock.
-      try {
-        await this.orders.recoverStockIntent(id);
-      } catch (recoveryError) {
-        this.logger.error(
-          `Stock recovery deferred for ${id}: ${String(recoveryError)}`,
-        );
-      }
-      throw error;
-    }
+    const order = await this.stockIntents.createOrder({
+      userId,
+      items,
+      total: roundPrice(items.reduce((sum, { subtotal }) => sum + subtotal, 0)),
+      shippingAddress,
+    });
 
     await this.orders.invalidate(order);
 

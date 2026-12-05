@@ -44,6 +44,7 @@ import { FindOneOrderHandler } from '../src/cqrs/find-one-order/find-one-order.h
 import { OrderRepositories } from '../src/order-repositories.js';
 import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
+import { StockIntents } from '../src/stock-intents.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
 describe('Stock recovery (PostgreSQL)', () => {
@@ -137,6 +138,7 @@ describe('Stock recovery (PostgreSQL)', () => {
       providers: [
         OrderRepositories,
         OrdersService,
+        StockIntents,
         OrderOperations,
         FindOneOrderHandler,
         CreateOrderHandler,
@@ -162,7 +164,7 @@ describe('Stock recovery (PostgreSQL)', () => {
     }).compile();
     onTestFinished(() => module.close());
     return {
-      service: module.get(OrdersService),
+      stockIntents: module.get(StockIntents),
       operations: module.get(OrderOperations),
       cancel: module.get(CancelOrderHandler),
       publish,
@@ -509,11 +511,11 @@ describe('Stock recovery (PostgreSQL)', () => {
     expect(await reservation(id)).toMatchObject({ status: 'reserved' });
 
     const recoveredWorker = await createWorker();
-    await recoveredWorker.service.recoverStock();
+    await recoveredWorker.stockIntents.recoverStock();
     expect(await stock()).toBe(5);
     expect(await reservation(id)).toMatchObject({ status: 'released' });
     expect(await db.getRepository(StockIntentEntity).count()).toBe(0);
-    await recoveredWorker.service.recoverStock();
+    await recoveredWorker.stockIntents.recoverStock();
     expect(await stock()).toBe(5);
     expect(await productsDb.getRepository(StockReservationEntity).count()).toBe(
       1,
@@ -529,11 +531,11 @@ describe('Stock recovery (PostgreSQL)', () => {
     expect(await stock()).toBe(3);
     expect(await db.getRepository(StockIntentEntity).count()).toBe(1);
     const recoveredWorker = await createWorker();
-    await recoveredWorker.service.recoverStock();
+    await recoveredWorker.stockIntents.recoverStock();
     expect(await db.getRepository(StockIntentEntity).count()).toBe(1);
     expect(await stock()).toBe(3);
     unavailable = false;
-    await recoveredWorker.service.recoverStock();
+    await recoveredWorker.stockIntents.recoverStock();
     expect(await stock()).toBe(5);
     expect(await db.getRepository(StockIntentEntity).count()).toBe(0);
   });
@@ -548,13 +550,43 @@ describe('Stock recovery (PostgreSQL)', () => {
     expect(await db.getRepository(OrderEntity).count()).toBe(0);
     expect(await db.getRepository(StockIntentEntity).count()).toBe(0);
   });
+  it('keeps the reservation when a committed order loses its acknowledgement', async () => {
+    const acknowledgementLost = new Error('commit acknowledgement lost');
+    const transaction = db.manager.transaction.bind(db.manager);
+    vi.spyOn(db.manager, 'transaction').mockImplementationOnce(
+      async (...args) => {
+        await transaction(...args);
+        throw acknowledgementLost;
+      },
+    );
+    send.mockClear();
+
+    await expect(
+      worker.create.execute(new CreateOrderCommand('user', 'Address')),
+    ).rejects.toBe(acknowledgementLost);
+
+    const orders = db.getRepository(OrderEntity);
+    const order = await orders.findOneByOrFail({ userId: 'user' });
+    const recoveringWorker = await createWorker();
+    await recoveringWorker.stockIntents.recoverStock();
+
+    expect(await orders.find()).toEqual([order]);
+    expect(await db.getRepository(StockIntentEntity).count()).toBe(0);
+    expect(await reservation(order.id)).toMatchObject({ status: 'reserved' });
+    expect(await stock()).toBe(3);
+    expect(send).not.toHaveBeenCalledWith(
+      PRODUCT_PATTERNS.RELEASE_STOCK,
+      expect.anything(),
+    );
+    expect(worker.publish).not.toHaveBeenCalled();
+  });
   it('does not release stock for a committed order, even with a leftover intent', async () => {
     const order = await worker.create.execute(
       new CreateOrderCommand('user', 'Address'),
     );
     expect(await db.getRepository(StockIntentEntity).count()).toBe(0);
     await db.getRepository(StockIntentEntity).insert({ id: order.id });
-    await worker.service.recoverStock();
+    await worker.stockIntents.recoverStock();
     expect(await stock()).toBe(3);
     expect(await db.getRepository(StockIntentEntity).count()).toBe(0);
   });
@@ -572,14 +604,14 @@ describe('Stock recovery (PostgreSQL)', () => {
         where: { id },
         lock: { mode: 'pessimistic_write' },
       });
-      await worker.service.recoverStock();
+      await worker.stockIntents.recoverStock();
       expect(await stock()).toBe(3);
       expect(await db.getRepository(StockIntentEntity).count()).toBe(1);
     } finally {
       await runner.rollbackTransaction();
       await runner.release();
     }
-    await worker.service.recoverStock();
+    await worker.stockIntents.recoverStock();
     expect(await stock()).toBe(5);
   });
   it('allows multiple recovery workers without duplicate restocking', async () => {
@@ -591,8 +623,8 @@ describe('Stock recovery (PostgreSQL)', () => {
     });
     const secondWorker = await createWorker();
     await Promise.all([
-      worker.service.recoverStock(),
-      secondWorker.service.recoverStock(),
+      worker.stockIntents.recoverStock(),
+      secondWorker.stockIntents.recoverStock(),
     ]);
     expect(await stock()).toBe(5);
   });

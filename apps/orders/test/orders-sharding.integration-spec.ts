@@ -43,6 +43,7 @@ import {
 import { OrderRepositories } from '../src/order-repositories.js';
 import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
+import { StockIntents } from '../src/stock-intents.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
 const tables = ['orders', 'order_operations', 'stock_intents'];
@@ -96,6 +97,7 @@ describe('Orders sharding', () => {
       providers: [
         OrderRepositories,
         OrdersService,
+        StockIntents,
         OrderOperations,
         FindOneOrderHandler,
         FindAllOrdersHandler,
@@ -131,7 +133,7 @@ describe('Orders sharding', () => {
     }).compile();
 
     try {
-      const orders = moduleRef.get(OrdersService);
+      const stockIntents = moduleRef.get(StockIntents);
       const create = moduleRef.get(CreateOrderHandler);
       const pay = moduleRef.get(PayOrderHandler);
       const capture = moduleRef.get(CaptureByPaymentIdHandler);
@@ -202,7 +204,7 @@ describe('Orders sharding', () => {
 
       const shardIntents = secondDatabase().getRepository(StockIntentEntity);
       await shardIntents.insert({ id: sharded.id });
-      await orders.recoverStock();
+      await stockIntents.recoverStock();
       expect(await shardIntents.existsBy({ id: sharded.id })).toBe(false);
     } finally {
       await moduleRef.close();
