@@ -195,6 +195,78 @@ describe('Stock reservations (PostgreSQL)', () => {
     ).toBe(8);
   });
 
+  it(
+    'retries a reservation when buckets are enabled before its debit',
+    { timeout: 15_000 },
+    async () => {
+      const product = await service.create({
+        name: 'Existing item',
+        price: 10,
+        stock: 10,
+      });
+      const reservationId = randomUUID();
+      let reservation: Promise<PromiseSettledResult<{ success: true }>[]> =
+        Promise.resolve([]);
+      let outcomes: Awaited<typeof reservation>;
+      try {
+        await db.transaction(async (manager) => {
+          const products = manager.getRepository(ProductEntity);
+          await products.findOneOrFail({
+            where: { id: product.id },
+            lock: { mode: 'pessimistic_write' },
+          });
+          reservation = Promise.allSettled([
+            service.reserveStock({
+              reservationId,
+              items: [{ productId: product.id, quantity: 3 }],
+            }),
+          ]);
+          // Wait until the reservation has read the old representation and
+          // PostgreSQL has blocked its debit on the product row.
+          await expect
+            .poll(
+              async () => {
+                const [row] = await db.query<{ waiting: boolean }[]>(`
+                  SELECT EXISTS (
+                    SELECT FROM pg_stat_activity
+                    WHERE datname = current_database()
+                      AND wait_event_type = 'Lock'
+                      AND query LIKE '%NOT "stockDistributed" AND "stock" >=%'
+                  ) AS waiting
+                `);
+                return row.waiting;
+              },
+              { timeout: 5_000 },
+            )
+            .toBe(true);
+
+          const admin = new ProductsService(
+            products,
+            cache('products').service,
+          );
+          await admin.update(product.id, { stockBuckets: 8 });
+        });
+      } finally {
+        outcomes = await reservation;
+      }
+
+      expect(outcomes).toEqual([
+        { status: 'fulfilled', value: { success: true } },
+      ]);
+      expect((await service.findOne(product.id)).stock).toBe(7);
+      await service.releaseStock({ reservationId });
+      await service.releaseStock({ reservationId });
+      expect((await service.findOne(product.id)).stock).toBe(10);
+      const buckets = await db.getRepository(ProductStockEntity).find({
+        where: { productId: product.id },
+        order: { bucket: 'ASC' },
+      });
+      expect(buckets.map(({ available }) => available)).toEqual([
+        2, 2, 1, 1, 1, 1, 1, 1,
+      ]);
+    },
+  );
+
   it('does not oversell a distributed product under concurrent reservations', async () => {
     const product = await service.create({
       name: 'Last items',
