@@ -1,19 +1,19 @@
 import { SERVICE_NAMES } from '@app/config';
-import { OrderStatus } from '@app/domains';
+import { ORDER_EVENTS, OrderStatus } from '@app/domains';
 import { RpcErrors } from '@app/filters';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { EventBus } from '@nestjs/cqrs';
 import type { ClientProxy } from '@nestjs/microservices';
 import { Cron } from '@nestjs/schedule';
 import { LessThanOrEqual, type Repository } from 'typeorm';
 
 import { cancellationOperation } from './cqrs/cancel-order/cancellation-operation.js';
-import { OrderCancelledEvent, OrderPaidEvent } from './cqrs/events.js';
 import {
   OrderOperationEntity,
   type OrderOperationKind,
 } from './entities/order-operation.entity.js';
+import { OrderOutboxEventEntity } from './entities/order-outbox-event.entity.js';
 import type { OrderEntity } from './entities/order.entity.js';
+import { OrderEventOutbox } from './order-event-outbox.js';
 import { OrderRepositories } from './order-repositories.js';
 import { OrdersService } from './orders.service.js';
 import {
@@ -39,7 +39,7 @@ export class OrderOperations {
     private readonly productsClient: ClientProxy,
     private readonly orders: OrdersService,
     private readonly paypal: PaypalService,
-    private readonly eventBus: EventBus,
+    private readonly outbox: OrderEventOutbox,
   ) {}
 
   async cancel(id: string, userId?: string): Promise<OrderEntity> {
@@ -97,9 +97,10 @@ export class OrderOperations {
   @Cron('*/30 * * * * *', { waitForCompletion: true })
   async recoverOperations(): Promise<void> {
     await Promise.all(
-      this.repositories.shards.map((repository) =>
+      this.repositories.shards.flatMap((repository) => [
         this.recoverShardOperations(repository),
-      ),
+        this.outbox.recoverShard(repository),
+      ]),
     );
   }
 
@@ -137,7 +138,7 @@ export class OrderOperations {
     expectedKind: OrderOperationKind,
     dueBy?: Date,
   ): Promise<OrderEntity> {
-    const { order, event } = await this.repositories.withLockedOrder(
+    const order = await this.repositories.withLockedOrder(
       id,
       async ({ order, orders, operations }) => {
         const operation = await operations.findOneBy({ id });
@@ -145,31 +146,39 @@ export class OrderOperations {
           operation?.kind !== expectedKind ||
           (dueBy && operation.nextAttemptAt > dueBy)
         ) {
-          return { order };
+          return order;
         }
 
         switch (operation.kind) {
           case 'capture': {
             await this.completeCapture(order, orders);
             await operations.delete(id);
-            const captured = await orders.findOneByOrFail({ id });
-            return { order: captured, event: new OrderPaidEvent(captured) };
+            await orders.manager.getRepository(OrderOutboxEventEntity).insert({
+              orderId: id,
+              userId: order.userId,
+              topic: ORDER_EVENTS.PAID,
+            });
+            return orders.findOneByOrFail({ id });
           }
           case 'refund':
             await this.refundPayment(order);
             await orders.update(id, { status: OrderStatus.CANCELLED });
             order.status = OrderStatus.CANCELLED;
             await operations.update(id, { kind: 'release' });
-            return { order };
+            return order;
           case 'release':
             await releaseOrderStock(this.productsClient, id, order.items);
             await operations.delete(id);
-            return {
-              order,
-              event: operation.publishCancellation
-                ? new OrderCancelledEvent(order)
-                : undefined,
-            };
+            if (operation.publishCancellation) {
+              await orders.manager
+                .getRepository(OrderOutboxEventEntity)
+                .insert({
+                  orderId: id,
+                  userId: order.userId,
+                  topic: ORDER_EVENTS.CANCELLED,
+                });
+            }
+            return order;
         }
       },
     );
@@ -177,16 +186,7 @@ export class OrderOperations {
     try {
       await this.orders.invalidate(order);
     } finally {
-      // Only a worker that committed an eligible final step can publish.
-      if (event) {
-        try {
-          this.eventBus.publish(event);
-        } catch (error) {
-          this.logger.error(
-            `Order event publication failed for ${id}: ${String(error)}`,
-          );
-        }
-      }
+      if (expectedKind !== 'refund') await this.outbox.deliver(id);
     }
     return order;
   }

@@ -66,7 +66,7 @@ describe('SQL migrations (PostgreSQL)', () => {
     [
       'orders',
       ordersDataSource,
-      ['order_operations', 'orders', 'stock_intents'],
+      ['order_operations', 'order_outbox_events', 'orders', 'stock_intents'],
     ],
     [
       'products',
@@ -95,7 +95,7 @@ describe('SQL migrations (PostgreSQL)', () => {
     },
   );
 
-  it('queues a stock release for pre-existing cancelled orders only', async () => {
+  it('queues legacy releases silently and preserves notification eligibility for pending refunds', async () => {
     const database = await createDatabase('orders_upgrade', ordersDataSource);
     const migrations = Object.values(ordersDataSource.options.migrations ?? []);
     const index = migrations.indexOf(AddOrderOperations1793620800000);
@@ -104,7 +104,12 @@ describe('SQL migrations (PostgreSQL)', () => {
     await database.query(`
       INSERT INTO orders (id, "userId", "shippingAddress", status)
       VALUES ('cancelled-order', 'buyer', 'Address', 'CANCELLED'),
-             ('active-order', 'buyer', 'Address', 'PENDING')
+             ('active-order', 'buyer', 'Address', 'PENDING'),
+             ('refund-order', 'buyer', 'Address', 'PAID')
+    `);
+    await runMigrations(database, migrations.slice(0, index + 1));
+    await database.query(`
+      INSERT INTO order_operations (id, kind) VALUES ('refund-order', 'refund')
     `);
     await runMigrations(database, migrations);
 
@@ -113,13 +118,15 @@ describe('SQL migrations (PostgreSQL)', () => {
     ).toEqual([
       { id: 'active-order', status: 'PENDING' },
       { id: 'cancelled-order', status: 'CANCELLED' },
+      { id: 'refund-order', status: 'PAID' },
     ]);
     expect(
       await database.query(
-        'SELECT id, kind, "publishCancellation" FROM order_operations',
+        'SELECT id, kind, "publishCancellation" FROM order_operations ORDER BY id',
       ),
     ).toEqual([
-      { id: 'cancelled-order', kind: 'release', publishCancellation: true },
+      { id: 'cancelled-order', kind: 'release', publishCancellation: false },
+      { id: 'refund-order', kind: 'refund', publishCancellation: true },
     ]);
   });
 

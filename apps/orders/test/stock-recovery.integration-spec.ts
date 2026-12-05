@@ -1,12 +1,14 @@
 import { ProductStockEntity } from '../../products/src/entities/product-stock.entity.js';
+import { OrderOutboxEventEntity } from '../src/entities/order-outbox-event.entity.js';
 import { OrderOperationEntity } from '../src/entities/order-operation.entity.js';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { CacheService } from '@app/cache';
-import { SERVICE_NAMES } from '@app/config';
+import { KAFKA_CLIENT, SERVICE_NAMES } from '@app/config';
 import {
+  ORDER_EVENTS,
   OrderStatus,
   PRODUCT_PATTERNS,
   reserveStockSchema,
@@ -32,7 +34,6 @@ import {
   CapturePaymentCommand,
   UpdateOrderStatusCommand,
 } from '../src/cqrs/commands.js';
-import { OrderCancelledEvent, OrderPaidEvent } from '../src/cqrs/events.js';
 import { CreateOrderHandler } from '../src/cqrs/create-order/create-order.handler.js';
 import { PayOrderHandler } from '../src/cqrs/pay-order/pay-order.handler.js';
 import { CapturePaymentHandler } from '../src/cqrs/capture-payment/capture-payment.handler.js';
@@ -42,6 +43,8 @@ import { StockIntentEntity } from '../src/entities/stock-intent.entity.js';
 import { ordersMigrations } from '../src/migrations/index.js';
 import { FindOneOrderHandler } from '../src/cqrs/find-one-order/find-one-order.handler.js';
 import { OrderRepositories } from '../src/order-repositories.js';
+import { OrderEventsPublisher } from '../src/cqrs/event-handlers.js';
+import { OrderEventOutbox } from '../src/order-event-outbox.js';
 import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
 import { StockIntents } from '../src/stock-intents.js';
@@ -71,7 +74,12 @@ describe('Stock recovery (PostgreSQL)', () => {
       type: 'postgres',
       url: ordersPostgres.getConnectionUri(),
       synchronize: false,
-      entities: [OrderEntity, StockIntentEntity, OrderOperationEntity],
+      entities: [
+        OrderEntity,
+        StockIntentEntity,
+        OrderOperationEntity,
+        OrderOutboxEventEntity,
+      ],
       migrations: ordersMigrations,
     });
     await db.initialize();
@@ -89,7 +97,9 @@ describe('Stock recovery (PostgreSQL)', () => {
     await productsDb.runMigrations();
   });
   beforeEach(async () => {
-    await db.query('TRUNCATE order_operations, orders, stock_intents');
+    await db.query(
+      'TRUNCATE order_operations, order_outbox_events, orders, stock_intents',
+    );
     await productsDb.query(
       'TRUNCATE products, stock_reservations, product_stock',
     );
@@ -134,12 +144,14 @@ describe('Stock recovery (PostgreSQL)', () => {
     paymentAdapter: typeof paypal | PaypalService = paypal,
   ) {
     const publish = vi.fn();
+    const emit = vi.fn(() => of(undefined));
     const module = await Test.createTestingModule({
       providers: [
         OrderRepositories,
         OrdersService,
         StockIntents,
         OrderOperations,
+        OrderEventOutbox,
         FindOneOrderHandler,
         CreateOrderHandler,
         PayOrderHandler,
@@ -147,6 +159,8 @@ describe('Stock recovery (PostgreSQL)', () => {
         CancelOrderHandler,
         UpdateOrderStatusHandler,
         { provide: EventBus, useValue: { publish } },
+        OrderEventsPublisher,
+        { provide: KAFKA_CLIENT, useValue: { emit, close: vi.fn() } },
         {
           provide: getRepositoryToken(OrderEntity),
           useValue: db.getRepository(OrderEntity),
@@ -166,6 +180,7 @@ describe('Stock recovery (PostgreSQL)', () => {
     return {
       stockIntents: module.get(StockIntents),
       operations: module.get(OrderOperations),
+      emit,
       cancel: module.get(CancelOrderHandler),
       publish,
       create: module.get(CreateOrderHandler),
@@ -339,7 +354,7 @@ describe('Stock recovery (PostgreSQL)', () => {
     );
     await worker.pay.execute(new PayOrderCommand(order.id));
     await worker.capture.execute(new CapturePaymentCommand(order.id));
-    worker.publish.mockClear();
+    worker.emit.mockClear();
     paypal.refundCapture.mockRejectedValueOnce(new Error('response lost'));
     await expect(
       worker.cancel.execute(new CancelOrderCommand(order.id)),
@@ -359,7 +374,7 @@ describe('Stock recovery (PostgreSQL)', () => {
     ).toMatchObject({ kind: 'release' });
     await worker.operations.recoverOperations();
     expect(await db.getRepository(OrderOperationEntity).count()).toBe(1);
-    expect(worker.publish).not.toHaveBeenCalled();
+    expect(worker.emit).not.toHaveBeenCalled();
     unavailable = false;
     await db
       .getRepository(OrderOperationEntity)
@@ -367,8 +382,16 @@ describe('Stock recovery (PostgreSQL)', () => {
     await worker.operations.recoverOperations();
     expect(await stock()).toBe(5);
     expect(await db.getRepository(OrderOperationEntity).count()).toBe(0);
-    expect(worker.publish).toHaveBeenCalledExactlyOnceWith(
-      expect.any(OrderCancelledEvent),
+    expect(worker.emit).toHaveBeenCalledExactlyOnceWith(
+      ORDER_EVENTS.CANCELLED,
+      {
+        key: order.id,
+        value: {
+          orderId: order.id,
+          userId: 'user',
+          status: OrderStatus.CANCELLED,
+        },
+      },
     );
   });
 
@@ -379,7 +402,7 @@ describe('Stock recovery (PostgreSQL)', () => {
     await db.getRepository(OrderEntity).update(order.id, {
       status: OrderStatus.CANCELLED,
     });
-    worker.publish.mockClear();
+    worker.emit.mockClear();
     unavailable = true;
     await expect(
       worker.cancel.execute(new CancelOrderCommand(order.id)),
@@ -391,8 +414,146 @@ describe('Stock recovery (PostgreSQL)', () => {
     await recoveringWorker.operations.recoverOperations();
     expect(await stock()).toBe(5);
     expect(await db.getRepository(OrderOperationEntity).count()).toBe(0);
-    expect(worker.publish).not.toHaveBeenCalled();
-    expect(recoveringWorker.publish).not.toHaveBeenCalled();
+    expect(worker.emit).not.toHaveBeenCalled();
+    expect(recoveringWorker.emit).not.toHaveBeenCalled();
+  });
+
+  it('recovers a backfilled release without replaying the cancellation notification', async () => {
+    const order = await worker.create.execute(
+      new CreateOrderCommand('user', 'address'),
+    );
+    await products.releaseStock({ reservationId: order.id });
+    await db.getRepository(OrderEntity).update(order.id, {
+      status: OrderStatus.CANCELLED,
+    });
+    // The eligibility migration leaves historical release jobs ineligible.
+    await db.getRepository(OrderOperationEntity).insert({
+      id: order.id,
+      kind: 'release',
+    });
+    send.mockClear();
+
+    await worker.operations.recoverOperations();
+
+    expect(send).toHaveBeenCalledWith(
+      PRODUCT_PATTERNS.RELEASE_STOCK,
+      expect.objectContaining({ reservationId: order.id }),
+    );
+    expect(await stock()).toBe(5);
+    expect(await db.getRepository(OrderOperationEntity).count()).toBe(0);
+    expect(await db.getRepository(OrderOutboxEventEntity).count()).toBe(0);
+    expect(worker.emit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [ORDER_EVENTS.PAID, OrderStatus.PAID],
+    [ORDER_EVENTS.CANCELLED, OrderStatus.CANCELLED],
+  ] as const)(
+    'recovers %s after the completion transaction loses its acknowledgement',
+    async (topic, status) => {
+      const order = await worker.create.execute(
+        new CreateOrderCommand('user', 'address'),
+      );
+      const capture = status === OrderStatus.PAID;
+      if (capture) await worker.pay.execute(new PayOrderCommand(order.id));
+      const transaction = db.manager.transaction.bind(db.manager);
+      const acknowledgementLost = new Error('commit acknowledgement lost');
+      vi.spyOn(db.manager, 'transaction')
+        .mockImplementationOnce(transaction)
+        .mockImplementationOnce(async (...args) => {
+          await transaction(...args);
+          throw acknowledgementLost;
+        });
+
+      await expect(
+        capture
+          ? worker.capture.execute(new CapturePaymentCommand(order.id))
+          : worker.cancel.execute(new CancelOrderCommand(order.id)),
+      ).rejects.toBe(acknowledgementLost);
+      expect(worker.emit).not.toHaveBeenCalled();
+      expect(
+        await db.getRepository(OrderEntity).findOneByOrFail({ id: order.id }),
+      ).toMatchObject({ status });
+      expect(await db.getRepository(OrderOperationEntity).count()).toBe(0);
+      const outbox = db.getRepository(OrderOutboxEventEntity);
+      expect(await outbox.find()).toMatchObject([{ orderId: order.id, topic }]);
+
+      const firstRecovery = await createWorker();
+      const secondRecovery = await createWorker();
+      await Promise.all([
+        firstRecovery.operations.recoverOperations(),
+        secondRecovery.operations.recoverOperations(),
+      ]);
+      await firstRecovery.operations.recoverOperations();
+
+      expect([
+        ...firstRecovery.emit.mock.calls,
+        ...secondRecovery.emit.mock.calls,
+      ]).toEqual([
+        [
+          topic,
+          {
+            key: order.id,
+            value: { orderId: order.id, userId: 'user', status },
+          },
+        ],
+      ]);
+      expect(await outbox.count()).toBe(0);
+      expect(paypal.captureOrder).toHaveBeenCalledTimes(capture ? 1 : 0);
+      expect(await stock()).toBe(capture ? 3 : 5);
+    },
+  );
+
+  it('retries a broker rejection before sending a later completion for the same order', async () => {
+    const order = await worker.create.execute(
+      new CreateOrderCommand('user', 'address'),
+    );
+    await worker.pay.execute(new PayOrderCommand(order.id));
+    worker.emit.mockReturnValueOnce(
+      throwError(() => new Error('Kafka offline')),
+    );
+
+    await worker.capture.execute(new CapturePaymentCommand(order.id));
+    await worker.cancel.execute(new CancelOrderCommand(order.id));
+
+    const outbox = db.getRepository(OrderOutboxEventEntity);
+    const queued = await outbox.find({ order: { id: 'ASC' } });
+    expect(queued.map(({ topic }) => topic)).toEqual([
+      ORDER_EVENTS.PAID,
+      ORDER_EVENTS.CANCELLED,
+    ]);
+    expect(worker.emit).toHaveBeenCalledTimes(1);
+    expect(queued[0].nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
+    await outbox.update(queued[0].id, { nextAttemptAt: new Date(0) });
+
+    const recovery = await createWorker();
+    await recovery.operations.recoverOperations();
+
+    expect(recovery.emit.mock.calls).toEqual([
+      [
+        ORDER_EVENTS.PAID,
+        {
+          key: order.id,
+          value: {
+            orderId: order.id,
+            userId: 'user',
+            status: OrderStatus.PAID,
+          },
+        },
+      ],
+      [
+        ORDER_EVENTS.CANCELLED,
+        {
+          key: order.id,
+          value: {
+            orderId: order.id,
+            userId: 'user',
+            status: OrderStatus.CANCELLED,
+          },
+        },
+      ],
+    ]);
+    expect(await outbox.count()).toBe(0);
   });
 
   it('serializes two capture requests across concurrent transactions', async () => {
@@ -400,15 +561,16 @@ describe('Stock recovery (PostgreSQL)', () => {
       new CreateOrderCommand('user', 'address'),
     );
     await worker.pay.execute(new PayOrderCommand(order.id));
-    worker.publish.mockClear();
+    worker.emit.mockClear();
     await Promise.all([
       worker.capture.execute(new CapturePaymentCommand(order.id)),
       worker.capture.execute(new CapturePaymentCommand(order.id)),
     ]);
     expect(paypal.captureOrder).toHaveBeenCalledTimes(1);
-    expect(worker.publish).toHaveBeenCalledExactlyOnceWith(
-      expect.any(OrderPaidEvent),
-    );
+    expect(worker.emit).toHaveBeenCalledExactlyOnceWith(ORDER_EVENTS.PAID, {
+      key: order.id,
+      value: { orderId: order.id, userId: 'user', status: OrderStatus.PAID },
+    });
     expect(
       await db.getRepository(OrderEntity).findOneBy({ id: order.id }),
     ).toMatchObject({ status: OrderStatus.PAID });

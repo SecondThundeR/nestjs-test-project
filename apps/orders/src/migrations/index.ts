@@ -1,3 +1,4 @@
+import { AddOrderOutboxEvents1793880000000 } from './1793880000000-AddOrderOutboxEvents.js';
 import { AddCancellationEventEligibility1793793600000 } from './1793793600000-AddCancellationEventEligibility.js';
 import { AddOrderOperations1793620800000 } from './1793620800000-AddOrderOperations.js';
 import { AddOrderQueryIndexes1793707200000 } from './1793707200000-AddOrderQueryIndexes.js';
@@ -16,4 +17,5 @@ export const ordersMigrations: NonNullable<DataSourceOptions['migrations']> = [
   AddOrderOperations1793620800000,
   AddOrderQueryIndexes1793707200000,
   AddCancellationEventEligibility1793793600000,
+  AddOrderOutboxEvents1793880000000,
 ];

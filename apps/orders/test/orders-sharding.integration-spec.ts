@@ -41,13 +41,20 @@ import {
   FindOrdersPageQuery,
 } from '../src/cqrs/queries.js';
 import { OrderRepositories } from '../src/order-repositories.js';
+import { OrderEventsPublisher } from '../src/cqrs/event-handlers.js';
+import { OrderEventOutbox } from '../src/order-event-outbox.js';
 import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
 import { PaginatedOrderReads } from '../src/paginated-order-reads.js';
 import { StockIntents } from '../src/stock-intents.js';
 import { PaypalService } from '../src/paypal/paypal.service.js';
 
-const tables = ['orders', 'order_operations', 'stock_intents'];
+const tables = [
+  'orders',
+  'order_operations',
+  'order_outbox_events',
+  'stock_intents',
+];
 
 describe('Orders sharding', () => {
   const firstDatabase = usePostgresTestDatabase(
@@ -100,6 +107,7 @@ describe('Orders sharding', () => {
         OrdersService,
         StockIntents,
         OrderOperations,
+        OrderEventOutbox,
         FindOneOrderHandler,
         FindAllOrdersHandler,
         FindOrdersPageHandler,
@@ -110,6 +118,10 @@ describe('Orders sharding', () => {
         CaptureByPaymentIdHandler,
         CapturePaymentHandler,
         { provide: EventBus, useValue: { publish: vi.fn() } },
+        {
+          provide: OrderEventsPublisher,
+          useValue: { publishCompletion: vi.fn() },
+        },
         { provide: getRepositoryToken(OrderEntity), useValue: first },
         {
           provide: getRepositoryToken(OrderEntity, ORDERS_SHARD_1_CONNECTION),

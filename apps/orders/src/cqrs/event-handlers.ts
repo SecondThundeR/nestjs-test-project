@@ -12,7 +12,9 @@ import {
 } from '@nestjs/common';
 import { EventsHandler, type IEventHandler } from '@nestjs/cqrs';
 import type { ClientKafka } from '@nestjs/microservices';
+import { firstValueFrom, timeout } from 'rxjs';
 
+import type { OrderCompletionTopic } from '../entities/order-outbox-event.entity.js';
 import type { OrderEntity } from '../entities/order.entity.js';
 import {
   OrderCancelledEvent,
@@ -73,6 +75,15 @@ export class OrderEventsPublisher
           `Failed to publish ${topic} for order ${event.order.id}: ${error.message}`,
         ),
     });
+  }
+
+  async publishCompletion(
+    topic: OrderCompletionTopic,
+    value: OrderStatusChangedEventPayload,
+  ): Promise<void> {
+    await firstValueFrom(
+      this.kafka.emit(topic, { key: value.orderId, value }).pipe(timeout(5000)),
+    );
   }
 
   private toMessage(event: OrderEvent): {

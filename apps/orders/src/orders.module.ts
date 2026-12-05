@@ -1,4 +1,5 @@
 import { OrderOperationEntity } from './entities/order-operation.entity.js';
+import { OrderOutboxEventEntity } from './entities/order-outbox-event.entity.js';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AppCacheModule } from '@app/cache';
 import {
@@ -27,6 +28,7 @@ import { OrderEntity } from './entities/order.entity.js';
 import { ordersMigrations } from './migrations/index.js';
 import { OrdersController } from './orders.controller.js';
 import { ORDERS_SHARD_1_CONNECTION } from './orders-sharding.js';
+import { OrderEventOutbox } from './order-event-outbox.js';
 import { OrderRepositories } from './order-repositories.js';
 import { OrderOperations } from './order-operations.js';
 import { OrdersService } from './orders.service.js';
@@ -34,7 +36,12 @@ import { PaginatedOrderReads } from './paginated-order-reads.js';
 import { StockIntents } from './stock-intents.js';
 import { PaypalService } from './paypal/paypal.service.js';
 
-const orderEntities = [OrderEntity, StockIntentEntity, OrderOperationEntity];
+const orderEntities = [
+  OrderEntity,
+  StockIntentEntity,
+  OrderOperationEntity,
+  OrderOutboxEventEntity,
+];
 
 const secondShard = process.env.ORDERS_SHARD_1_DB_HOST
   ? [
@@ -115,6 +122,7 @@ const secondShard = process.env.ORDERS_SHARD_1_DB_HOST
     PaginatedOrderReads,
     StockIntents,
     OrderOperations,
+    OrderEventOutbox,
     PaypalService,
     ...ordersHandlers,
     ...ordersEventHandlers,

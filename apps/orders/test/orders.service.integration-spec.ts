@@ -19,6 +19,7 @@ import {
   type CartItem,
   type OrderPagePayload,
   orderPagePayloadSchema,
+  ORDER_EVENTS,
   OrderStatus,
   type Product,
   PRODUCT_PATTERNS,
@@ -54,7 +55,6 @@ import { PayOrderHandler } from '../src/cqrs/pay-order/pay-order.handler.js';
 import { CapturePaymentHandler } from '../src/cqrs/capture-payment/capture-payment.handler.js';
 import { CaptureByPaymentIdHandler } from '../src/cqrs/capture-by-payment-id/capture-by-payment-id.handler.js';
 import { UpdateOrderStatusHandler } from '../src/cqrs/update-order-status/update-order-status.handler.js';
-import { OrderCancelledEvent, OrderPaidEvent } from '../src/cqrs/events.js';
 import { OrderEntity } from '../src/entities/order.entity.js';
 import { FindAllOrdersHandler } from '../src/cqrs/find-all-orders/find-all-orders.handler.js';
 import { FindOneOrderHandler } from '../src/cqrs/find-one-order/find-one-order.handler.js';
@@ -65,6 +65,8 @@ import {
   FindOrdersPageQuery,
 } from '../src/cqrs/queries.js';
 import { OrderRepositories } from '../src/order-repositories.js';
+import { OrderEventsPublisher } from '../src/cqrs/event-handlers.js';
+import { OrderEventOutbox } from '../src/order-event-outbox.js';
 import { OrderOperations } from '../src/order-operations.js';
 import { OrdersService } from '../src/orders.service.js';
 import { PaginatedOrderReads } from '../src/paginated-order-reads.js';
@@ -121,6 +123,7 @@ describe('Order operations and recovery', () => {
   const database = usePostgresTestDatabase('orders_service', source, [
     'orders',
     'order_operations',
+    'order_outbox_events',
     'stock_intents',
   ]);
   let moduleRef: TestingModule;
@@ -142,6 +145,7 @@ describe('Order operations and recovery', () => {
         OrdersService,
         StockIntents,
         OrderOperations,
+        OrderEventOutbox,
         FindOneOrderHandler,
         FindAllOrdersHandler,
         FindOrdersPageHandler,
@@ -153,6 +157,10 @@ describe('Order operations and recovery', () => {
         CaptureByPaymentIdHandler,
         UpdateOrderStatusHandler,
         { provide: EventBus, useValue: { publish: vi.fn() } },
+        {
+          provide: OrderEventsPublisher,
+          useValue: { publishCompletion: vi.fn() },
+        },
         {
           provide: getRepositoryToken(OrderEntity),
           useValue: database().getRepository(OrderEntity),
@@ -1121,7 +1129,7 @@ describe('Order operations and recovery', () => {
       const operations = database().getRepository(OrderOperationEntity);
       await operations.insert([
         { id: capture.id, kind: 'capture' },
-        { id: cancel.id, kind: 'release' },
+        { id: cancel.id, kind: 'release', publishCancellation: true },
       ]);
       // Another worker can complete its capture after this worker scans due work.
       vi.spyOn(operations, 'find').mockResolvedValueOnce([
@@ -1130,16 +1138,31 @@ describe('Order operations and recovery', () => {
       ]);
       paypal.captureOrder.mockResolvedValue(makePaypalCapture());
       const publish = vi.fn();
+      const repositories = moduleRef.get(OrderRepositories);
       const worker = new OrderOperations(
         moduleRef.get(OrderRepositories),
         moduleRef.get(SERVICE_NAMES.PRODUCTS),
         service,
         moduleRef.get(PaypalService),
-        { publish } as unknown as EventBus,
+        new OrderEventOutbox(repositories, {
+          publishCompletion: publish,
+        } as unknown as OrderEventsPublisher),
       );
       await worker.recoverOperations();
-      expect(publish).toHaveBeenCalledWith(expect.any(OrderPaidEvent));
-      expect(publish).toHaveBeenCalledWith(expect.any(OrderCancelledEvent));
+      expect(publish).toHaveBeenCalledWith(
+        ORDER_EVENTS.PAID,
+        expect.objectContaining({
+          orderId: capture.id,
+          status: OrderStatus.PAID,
+        }),
+      );
+      expect(publish).toHaveBeenCalledWith(
+        ORDER_EVENTS.CANCELLED,
+        expect.objectContaining({
+          orderId: cancel.id,
+          status: OrderStatus.CANCELLED,
+        }),
+      );
       expect(publish).toHaveBeenCalledTimes(2);
     });
   });
