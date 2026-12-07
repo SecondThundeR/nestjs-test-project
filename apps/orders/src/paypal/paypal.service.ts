@@ -58,7 +58,11 @@ export class PaypalService {
     private readonly config: PaypalConfig,
   ) {}
 
-  async createOrder(referenceId: string, amount: number): Promise<PaypalOrder> {
+  async createOrder(
+    referenceId: string,
+    amount: number,
+    replacesPaymentId?: string,
+  ): Promise<PaypalOrder> {
     this.logger.log(
       `Creating PayPal order for ${referenceId}: ${amount} ${this.config.currency}`,
     );
@@ -87,6 +91,9 @@ export class PaypalService {
           },
         },
       },
+      replacesPaymentId === undefined
+        ? undefined
+        : JSON.stringify(['replace-checkout', referenceId, replacesPaymentId]),
     );
 
     this.logger.log(
@@ -95,15 +102,23 @@ export class PaypalService {
     return this.toPaypalOrder(response);
   }
 
+  async getOrder(paypalOrderId: string): Promise<PaypalOrder> {
+    const current = await this.request<PaypalOrderResponse>(
+      'GET',
+      `/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}`,
+    );
+    if (current.id !== paypalOrderId) {
+      throw RpcErrors.badGateway('PayPal returned a different checkout ID');
+    }
+    return this.toPaypalOrder(current);
+  }
+
   async captureOrder(paypalOrderId: string): Promise<PaypalOrder> {
     this.logger.log(`Capturing PayPal order ${paypalOrderId}`);
 
     // Reconcile a capture whose response or local COMMIT may have been lost.
-    const current = await this.request<PaypalOrderResponse>(
-      'GET',
-      `/v2/checkout/orders/${paypalOrderId}`,
-    );
-    if (current.status === 'COMPLETED') return this.toPaypalOrder(current);
+    const current = await this.getOrder(paypalOrderId);
+    if (current.status === 'COMPLETED') return current;
     const response = await this.request<PaypalOrderResponse>(
       'POST',
       `/v2/checkout/orders/${paypalOrderId}/capture`,
@@ -154,8 +169,9 @@ export class PaypalService {
     method: string,
     path: string,
     body?: unknown,
+    requestKey?: string,
   ): Promise<T> {
-    const response = await this.fetchWithAuth(method, path, body);
+    const response = await this.fetchWithAuth(method, path, body, requestKey);
 
     if (!response.ok) {
       const details = await response.text().catch(() => '');
@@ -169,6 +185,7 @@ export class PaypalService {
     method: string,
     path: string,
     body?: unknown,
+    requestKey?: string,
   ): Promise<Response> {
     if (!this.config.clientId || !this.config.clientSecret) {
       this.logger.error('PAYPAL_CLIENT_ID or PAYPAL_CLIENT_SECRET is not set');
@@ -184,7 +201,7 @@ export class PaypalService {
         ...(method === 'POST'
           ? {
               'PayPal-Request-Id': createHash('sha256')
-                .update(path + JSON.stringify(body ?? null))
+                .update(requestKey ?? path + JSON.stringify(body ?? null))
                 .digest('hex')
                 .slice(0, 38),
             }

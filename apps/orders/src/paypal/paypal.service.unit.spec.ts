@@ -64,6 +64,28 @@ describe('PaypalService', () => {
   });
 
   describe('createOrder', () => {
+    it('uses a distinct request ID for each replacement and reuses it on retry', async () => {
+      fetchMock
+        .mockResolvedValueOnce(tokenResponse())
+        .mockResolvedValue(jsonResponse({ id: 'pp-1', status: 'CREATED' }));
+
+      await service.createOrder('order-1', 10);
+      await service.createOrder('order-1', 10, 'pp-1');
+      await service.createOrder('order-1', 10, 'pp-1');
+      await service.createOrder('order-1', 10, 'pp-2');
+
+      const requestIds = fetchMock.mock.calls
+        .slice(1)
+        .map(([, options]) =>
+          new Headers((options as RequestInit).headers).get(
+            'PayPal-Request-Id',
+          ),
+        );
+      const [initial, replacement, retry, nextReplacement] = requestIds;
+      expect(retry).toBe(replacement);
+      expect(new Set([initial, replacement, nextReplacement]).size).toBe(3);
+    });
+
     it('creates a CAPTURE order with the formatted amount and currency', async () => {
       fetchMock
         .mockResolvedValueOnce(tokenResponse())

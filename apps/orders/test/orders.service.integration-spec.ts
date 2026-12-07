@@ -117,6 +117,7 @@ describe('Order operations and recovery', () => {
   let cartClient: { send: Mock };
   let paypal: {
     createOrder: Mock;
+    getOrder: Mock;
     captureOrder: Mock;
     refundCapture: Mock;
   };
@@ -134,6 +135,7 @@ describe('Order operations and recovery', () => {
     cartClient = { send: vi.fn() };
     paypal = {
       createOrder: vi.fn(),
+      getOrder: vi.fn(),
       captureOrder: vi.fn(),
       refundCapture: vi.fn(),
     };
@@ -634,6 +636,77 @@ describe('Order operations and recovery', () => {
 
       await expect(pay(order.id)).rejects.toBeInstanceOf(RpcException);
       expect(paypal.createOrder).not.toHaveBeenCalled();
+    });
+
+    it('reuses an existing PayPal checkout', async () => {
+      const order = await createOrder();
+      const checkout = makePaypalOrder();
+      paypal.createOrder.mockResolvedValue(checkout);
+      paypal.getOrder.mockResolvedValue(checkout);
+
+      const payment = await pay(order.id);
+      await expect(pay(order.id)).resolves.toEqual(payment);
+
+      expect(paypal.getOrder).toHaveBeenCalledWith(checkout.id);
+      expect(paypal.createOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('replaces a checkout PayPal reports as voided', async () => {
+      const order = await createOrder();
+      const checkout = makePaypalOrder();
+      const replacement = makePaypalOrder({ id: 'pp-replacement' });
+      paypal.createOrder.mockResolvedValueOnce(checkout);
+      await pay(order.id);
+
+      paypal.getOrder.mockResolvedValue({ ...checkout, status: 'VOIDED' });
+      paypal.createOrder.mockResolvedValueOnce(replacement);
+      await expect(pay(order.id)).resolves.toMatchObject({
+        paymentId: replacement.id,
+      });
+      await expect(findOne(order.id)).resolves.toMatchObject({
+        paymentId: replacement.id,
+      });
+      await expect(captureByPaymentId(checkout.id)).rejects.toMatchObject({
+        error: { statusCode: 404 },
+      });
+      expect(paypal.captureOrder).not.toHaveBeenCalled();
+    });
+
+    it('preserves the checkout when its status cannot be verified', async () => {
+      const order = await createOrder();
+      const checkout = makePaypalOrder();
+      paypal.createOrder.mockResolvedValueOnce(checkout);
+      await pay(order.id);
+
+      const failure = new Error('PayPal lookup unavailable');
+      paypal.getOrder.mockRejectedValueOnce(failure);
+      await expect(pay(order.id)).rejects.toBe(failure);
+      expect(paypal.createOrder).toHaveBeenCalledTimes(1);
+      await expect(findOne(order.id)).resolves.toMatchObject({
+        paymentId: checkout.id,
+      });
+    });
+
+    it('does not overwrite a checkout replaced by another request', async () => {
+      const order = await createOrder();
+      const checkout = makePaypalOrder();
+      paypal.createOrder.mockResolvedValueOnce(checkout);
+      await pay(order.id);
+
+      paypal.getOrder.mockResolvedValue({ ...checkout, status: 'VOIDED' });
+      paypal.createOrder
+        .mockImplementationOnce(async () => {
+          await pay(order.id);
+          return makePaypalOrder({ id: 'pp-late' });
+        })
+        .mockResolvedValueOnce(makePaypalOrder({ id: 'pp-winner' }));
+
+      await expect(pay(order.id)).rejects.toMatchObject({
+        error: { statusCode: 409 },
+      });
+      await expect(findOne(order.id)).resolves.toMatchObject({
+        paymentId: 'pp-winner',
+      });
     });
 
     it('throws RpcException for an unknown id', async () => {
