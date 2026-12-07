@@ -59,7 +59,7 @@
     "migration:revert:auth": "pnpm run typeorm migration:revert -d dist/typeorm/apps/auth/src/data-source.js"
   },
   "dependencies": {
-    "@keyv/redis": "6.1.0",
+    "@keyv/redis": "6.2.0",
     "@nestjs/cache-manager": "12.0.5",
     "@nestjs/common": "12.6.3",
     "@nestjs/config": "12.1.1",
@@ -76,8 +76,8 @@
     "cache-manager": "7.2.9",
     "dotenv": "18.0.10",
     "kafkajs": "2.2.4",
-    "keyv": "6.1.0",
-    "mongodb": "7.9.1",
+    "keyv": "6.2.0",
+    "mongodb": "7.10.0",
     "nest-winston": "2.0.0",
     "passport": "0.7.0",
     "passport-jwt": "4.0.1",
@@ -105,7 +105,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "concurrently": "10.1.0",
     "jest-openapi": "0.14.2",
-    "oxlint": "1.96.0",
+    "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "prettier": "3.10.2",
     "source-map-support": "0.5.21",
