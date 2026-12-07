@@ -780,6 +780,29 @@ describe('Order operations and recovery', () => {
       expect(paypal.captureOrder).toHaveBeenCalledWith('pp-1');
     });
 
+    it('does not capture a replacement payment for an older return token', async () => {
+      const order = await createOrder();
+      paypal.createOrder.mockResolvedValue(makePaypalOrder());
+      paypal.captureOrder.mockResolvedValue(makePaypalCapture());
+      await pay(order.id);
+
+      const [repository] = moduleRef.get(OrderRepositories).shards;
+      const find = repository.find.bind(repository);
+      vi.spyOn(repository, 'find').mockImplementationOnce(async (options) => {
+        const matches = await find(options);
+        await repository.update(order.id, { paymentId: 'pp-replacement' });
+        return matches;
+      });
+
+      await expect(captureByPaymentId('pp-1')).rejects.toMatchObject({
+        error: { statusCode: 404 },
+      });
+      expect(paypal.captureOrder).not.toHaveBeenCalled();
+      await expect(findOne(order.id)).resolves.toMatchObject({
+        status: OrderStatus.PENDING,
+      });
+    });
+
     it('throws RpcException for an unknown payment id', async () => {
       await expect(captureByPaymentId('missing')).rejects.toThrow(RpcException);
       expect(paypal.captureOrder).not.toHaveBeenCalled();

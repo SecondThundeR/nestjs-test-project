@@ -3,12 +3,9 @@ import { Logger } from '@nestjs/common';
 import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 
 import type { OrderEntity } from '../../entities/order.entity.js';
+import { OrderOperations } from '../../order-operations.js';
 import { OrderRepositories } from '../../order-repositories.js';
-import {
-  CaptureByPaymentIdCommand,
-  CapturePaymentCommand,
-} from '../commands.js';
-import { CapturePaymentHandler } from '../capture-payment/capture-payment.handler.js';
+import { CaptureByPaymentIdCommand } from '../commands.js';
 
 @CommandHandler(CaptureByPaymentIdCommand)
 export class CaptureByPaymentIdHandler implements ICommandHandler<CaptureByPaymentIdCommand> {
@@ -16,7 +13,7 @@ export class CaptureByPaymentIdHandler implements ICommandHandler<CaptureByPayme
 
   constructor(
     private readonly repositories: OrderRepositories,
-    private readonly capturePayment: CapturePaymentHandler,
+    private readonly operations: OrderOperations,
   ) {}
 
   async execute({
@@ -40,6 +37,6 @@ export class CaptureByPaymentIdHandler implements ICommandHandler<CaptureByPayme
       throw RpcErrors.notFound(`No order found for payment ${paymentId}`);
     }
 
-    return this.capturePayment.execute(new CapturePaymentCommand(order.id));
+    return this.operations.capture(order.id, { paymentId });
   }
 }

@@ -8,6 +8,6 @@ export class CapturePaymentHandler implements ICommandHandler<CapturePaymentComm
   constructor(private readonly operations: OrderOperations) {}
 
   execute({ id, userId }: CapturePaymentCommand) {
-    return this.operations.capture(id, userId);
+    return this.operations.capture(id, { userId });
   }
 }

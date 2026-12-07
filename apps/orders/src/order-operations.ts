@@ -70,12 +70,18 @@ export class OrderOperations {
     return this.runStep(id, 'release');
   }
 
-  async capture(id: string, userId?: string): Promise<OrderEntity> {
+  async capture(
+    id: string,
+    { userId, paymentId }: { userId?: string; paymentId?: string },
+  ): Promise<OrderEntity> {
     this.logger.log(`Capturing PayPal payment for order ${id}`);
     const pending = await this.repositories.withLockedOrder(
       id,
       async ({ order, operations }) => {
         this.assertOwner(order, userId);
+        if (paymentId !== undefined && order.paymentId !== paymentId) {
+          throw RpcErrors.notFound(`No order found for payment ${paymentId}`);
+        }
         const existing = await operations.findOneBy({ id });
         if (existing) {
           if (existing.kind !== 'capture')
