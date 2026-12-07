@@ -7,7 +7,7 @@ import { of } from 'rxjs';
 import type { StartedTestContainer } from 'testcontainers';
 import { DataSource } from 'typeorm';
 import { onTestFinished } from 'vitest';
-import { startTestMongo } from '../../../test/utils/mongodb.js';
+import { startTestMongo } from '@test/utils/mongodb';
 import { CartEventsPublisher } from '../src/cart-events.publisher.js';
 import { cartDatabaseOptions } from '../src/cart.database.js';
 import { CartService } from '../src/cart.service.js';

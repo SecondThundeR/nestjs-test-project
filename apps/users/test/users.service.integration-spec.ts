@@ -5,8 +5,8 @@ import { RpcException } from '@nestjs/microservices';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
-import { useRedisTestCaches } from '../../../test/utils/redis.js';
-import { usePostgresTestDatabase } from '../../../test/utils/postgresql.js';
+import { useRedisTestCaches } from '@test/utils/redis';
+import { usePostgresTestDatabase } from '@test/utils/postgresql';
 import source from '../src/data-source.js';
 import { UserEntity } from '../src/entities/user.entity.js';
 import { UsersService } from '../src/users.service.js';

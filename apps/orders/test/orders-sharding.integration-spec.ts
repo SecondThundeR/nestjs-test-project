@@ -6,11 +6,8 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { of, throwError } from 'rxjs';
 
-import { usePostgresTestDatabase } from '../../../test/utils/postgresql.js';
-import {
-  makePaypalCapture,
-  makePaypalOrder,
-} from '../../../test/utils/paypal.js';
+import { usePostgresTestDatabase } from '@test/utils/postgresql';
+import { makePaypalCapture, makePaypalOrder } from '@test/utils/paypal';
 import { CancelOrderHandler } from '../src/cqrs/cancel-order/cancel-order.handler.js';
 import {
   CancelOrderCommand,

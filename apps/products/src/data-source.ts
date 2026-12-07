@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { config as loadEnv } from 'dotenv';
 import { DataSource } from 'typeorm';
 
-import { buildDataSourceOptions } from '../../../libs/config/src/index.js';
+import { buildDataSourceOptions } from '@app/config';
 import { StockReservationEntity } from './entities/stock-reservation.entity.js';
 import { ProductStockEntity } from './entities/product-stock.entity.js';
 import { ProductEntity } from './entities/product.entity.js';

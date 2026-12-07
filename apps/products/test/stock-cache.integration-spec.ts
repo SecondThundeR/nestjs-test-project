@@ -1,11 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
-import { startTestPostgres } from '../../../test/utils/postgresql.js';
-import {
-  configureTestRedis,
-  startTestRedis,
-} from '../../../test/utils/redis.js';
+import { startTestPostgres } from '@test/utils/postgresql';
+import { configureTestRedis, startTestRedis } from '@test/utils/redis';
 import { ProductEntity } from '../src/entities/product.entity.js';
 import { ProductsService } from '../src/products.service.js';
 

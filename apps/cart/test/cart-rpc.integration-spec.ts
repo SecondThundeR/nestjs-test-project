@@ -19,7 +19,7 @@ import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom, of } from 'rxjs';
 
-import { startTestMongo } from '../../../test/utils/mongodb.js';
+import { startTestMongo } from '@test/utils/mongodb';
 import { CartModule } from './../src/cart.module.js';
 
 const HOST = '127.0.0.1';

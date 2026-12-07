@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { hash, verify } from 'argon2';
 
-import { usePostgresTestDatabase } from '../../../test/utils/postgresql.js';
+import { usePostgresTestDatabase } from '@test/utils/postgresql';
 import source from '../src/data-source.js';
-import { UserRole } from '../../../libs/domains/src/index.js';
+import { UserRole } from '@app/domains';
 import { UserEntity } from '../src/entities/user.entity.js';
 import { SeedAdminUser1781740800000 } from '../src/migrations/1781740800000-SeedAdminUser.js';
 import { RemoveDefaultAdmin1793361600000 } from '../src/migrations/1793361600000-RemoveDefaultAdmin.js';

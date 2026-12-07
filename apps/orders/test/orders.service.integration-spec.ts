@@ -30,17 +30,17 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { of, throwError } from 'rxjs';
 import { DataSource } from 'typeorm';
 
-import { useRedisTestCaches } from '../../../test/utils/redis.js';
+import { useRedisTestCaches } from '@test/utils/redis';
 import {
   startTestPostgres,
   usePostgresTestDatabase,
-} from '../../../test/utils/postgresql.js';
+} from '@test/utils/postgresql';
 import source from '../src/data-source.js';
 import {
   makePaypalCapture,
   makePaypalOrder,
   makePaypalRefund,
-} from '../../../test/utils/paypal.js';
+} from '@test/utils/paypal';
 import { CancelOrderHandler } from '../src/cqrs/cancel-order/cancel-order.handler.js';
 import {
   CancelOrderCommand,

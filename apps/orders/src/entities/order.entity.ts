@@ -7,15 +7,8 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import {
-  isoTransformer,
-  numericTransformer,
-} from '../../../../libs/config/src/index.js';
-import {
-  type Order,
-  type OrderItem,
-  OrderStatus,
-} from '../../../../libs/domains/src/index.js';
+import { isoTransformer, numericTransformer } from '@app/config';
+import { type Order, type OrderItem, OrderStatus } from '@app/domains';
 
 @Entity('orders')
 @Index('orders_user_created_id_idx', ['userId', 'createdAt', 'id'])

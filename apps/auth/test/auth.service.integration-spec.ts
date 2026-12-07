@@ -22,8 +22,8 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { from, of, throwError } from 'rxjs';
 import type { Repository } from 'typeorm';
 
-import { useRedisTestCaches } from '../../../test/utils/redis.js';
-import { usePostgresTestDatabase } from '../../../test/utils/postgresql.js';
+import { useRedisTestCaches } from '@test/utils/redis';
+import { usePostgresTestDatabase } from '@test/utils/postgresql';
 import source from '../src/data-source.js';
 import { AuthService } from '../src/auth.service.js';
 import { SessionEntity } from '../src/entities/session.entity.js';

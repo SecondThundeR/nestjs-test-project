@@ -1,5 +1,5 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
-import type { ReserveStockDto } from '../../../../libs/domains/src/index.js';
+import type { ReserveStockDto } from '@app/domains';
 
 export type StockAllocation = ReserveStockDto['items'][number] & {
   bucket: number;

@@ -1,6 +1,6 @@
 import type { EntityManager, Repository } from 'typeorm';
 import { describe, expect, it, vi } from 'vitest';
-import { createInMemoryCache } from '../../../test/utils/in-memory-cache.js';
+import { createInMemoryCache } from '@test/utils/in-memory-cache';
 import { ProductEntity } from './entities/product.entity.js';
 import { StockReservationEntity } from './entities/stock-reservation.entity.js';
 import { ProductsService } from './products.service.js';

@@ -6,8 +6,8 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import { isoTransformer } from '../../../../libs/config/src/index.js';
-import { type User, UserRole } from '../../../../libs/domains/src/index.js';
+import { isoTransformer } from '@app/config';
+import { type User, UserRole } from '@app/domains';
 
 @Entity('users')
 export class UserEntity implements User {

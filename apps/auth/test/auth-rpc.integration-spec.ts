@@ -30,11 +30,8 @@ import { firstValueFrom, of, throwError } from 'rxjs';
 import {
   configureTestPostgres,
   startTestPostgres,
-} from '../../../test/utils/postgresql.js';
-import {
-  configureTestRedis,
-  startTestRedis,
-} from '../../../test/utils/redis.js';
+} from '@test/utils/postgresql';
+import { configureTestRedis, startTestRedis } from '@test/utils/redis';
 import { AuthModule } from './../src/auth.module.js';
 
 const HOST = '127.0.0.1';

@@ -33,16 +33,13 @@ import { firstValueFrom, of } from 'rxjs';
 import {
   configureTestPostgres,
   startTestPostgres,
-} from '../../../test/utils/postgresql.js';
-import {
-  configureTestRedis,
-  startTestRedis,
-} from '../../../test/utils/redis.js';
+} from '@test/utils/postgresql';
+import { configureTestRedis, startTestRedis } from '@test/utils/redis';
 import {
   makePaypalCapture,
   makePaypalOrder,
   makePaypalRefund,
-} from './../../../test/utils/paypal.js';
+} from '@test/utils/paypal';
 import { OrdersModule } from './../src/orders.module.js';
 import { PaypalService } from './../src/paypal/paypal.service.js';
 

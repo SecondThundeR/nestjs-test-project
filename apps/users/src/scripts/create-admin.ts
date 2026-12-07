@@ -4,7 +4,7 @@ import { argon2id, hash } from 'argon2';
 import type { Repository } from 'typeorm';
 import { z } from 'zod';
 
-import { UserRole } from '../../../../libs/domains/src/index.js';
+import { UserRole } from '@app/domains';
 import { UserEntity } from '../entities/user.entity.js';
 
 export const adminCredentialsSchema = z.object({

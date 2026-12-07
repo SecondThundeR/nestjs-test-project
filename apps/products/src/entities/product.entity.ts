@@ -8,11 +8,8 @@ import {
   VirtualColumn,
 } from 'typeorm';
 
-import {
-  isoTransformer,
-  numericTransformer,
-} from '../../../../libs/config/src/index.js';
-import type { Product } from '../../../../libs/domains/src/index.js';
+import { isoTransformer, numericTransformer } from '@app/config';
+import type { Product } from '@app/domains';
 
 @Entity('products')
 export class ProductEntity implements Product {
