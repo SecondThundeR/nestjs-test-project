@@ -1,8 +1,8 @@
-FROM node:26.14.0-alpine AS builder
+FROM node:26.15.1-alpine AS builder
 WORKDIR /app
 
 RUN apk add --no-cache python3 make g++
-RUN npm install --global pnpm@12.26.0
+RUN npm install --global pnpm@12.30.1
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
