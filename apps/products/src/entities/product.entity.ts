@@ -45,6 +45,7 @@ export class ProductEntity implements Product {
   private bucketState?: { stock: number; updatedAt: string } | null;
 
   @AfterLoad()
+  // oxlint-disable-next-line eslint/no-unused-private-class-members -- TypeORM invokes this listener after loading the entity.
   private loadBucketStock(): void {
     if (this.bucketState) {
       this.stock = this.bucketState.stock;

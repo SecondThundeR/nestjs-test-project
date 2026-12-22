@@ -12,9 +12,7 @@ function getDecoratorFactory(
   decorator: () => ParameterDecorator,
 ): ParamFactory {
   class Probe {
-    handler(@decorator() _value: string) {
-      void _value;
-    }
+    handler(@decorator() _value: string) {}
   }
 
   const args = Reflect.getMetadata(
