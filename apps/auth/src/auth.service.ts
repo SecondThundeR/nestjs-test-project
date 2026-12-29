@@ -60,7 +60,6 @@ export class AuthService {
       dto,
     );
 
-    this.logger.log(`User ${user.id} (${user.email}) logged in`);
     return this.openSession(user);
   }
 
@@ -77,13 +76,10 @@ export class AuthService {
       throw RpcErrors.unauthorized('Invalid or expired token');
     }
 
-    const user = await this.findUserById(session.userId);
-    if (!user) {
-      this.logger.warn(
-        `Session ${sessionId} refers to a user that no longer exists`,
-      );
-      throw RpcErrors.unauthorized('Invalid or expired token');
-    }
+    const user = await this.requireUser(
+      session.userId,
+      'Invalid or expired token',
+    );
 
     this.logger.debug(`Verified session ${sessionId} for user ${user.id}`);
     return user;
@@ -99,11 +95,10 @@ export class AuthService {
       throw RpcErrors.unauthorized('Invalid or expired refresh token');
     }
 
-    const user = await this.findUserById(session.userId);
-    if (!user) {
-      this.logger.warn(`Session ${session.id} refers to a missing user`);
-      throw RpcErrors.unauthorized('Invalid or expired refresh token');
-    }
+    const user = await this.requireUser(
+      session.userId,
+      'Invalid or expired refresh token',
+    );
 
     const { refreshToken, fields } = this.issueRefreshToken();
     // Compare-and-swap consumes the old token exactly once, even across replicas.
@@ -146,15 +141,25 @@ export class AuthService {
 
     if (affected) {
       this.logger.log(`Cleaned up ${affected} dead session(s)`);
-    } else {
-      this.logger.debug('No dead sessions to clean up');
     }
 
     return affected ?? 0;
   }
 
-  private findUserById(userId: string): Promise<PublicUser | null> {
-    return this.usersCall<PublicUser | null>(USERS_PATTERNS.FIND_BY_ID, userId);
+  private async requireUser(
+    userId: string,
+    message: string,
+  ): Promise<PublicUser> {
+    const user = await this.usersCall<PublicUser | null>(
+      USERS_PATTERNS.FIND_BY_ID,
+      userId,
+    );
+    if (!user) {
+      this.logger.warn(`User ${userId} no longer exists`);
+      throw RpcErrors.unauthorized(message);
+    }
+
+    return user;
   }
 
   private async usersCall<T>(pattern: string, payload: unknown): Promise<T> {
