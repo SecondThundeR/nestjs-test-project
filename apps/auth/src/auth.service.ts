@@ -25,12 +25,24 @@ import { SessionEntity } from './entities/session.entity.js';
 
 const REFRESH_TOKEN_BYTES = 48;
 
+function generateRefreshToken(): string {
+  return randomBytes(REFRESH_TOKEN_BYTES).toString('base64url');
+}
+
 function hashRefreshToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
 function sessionCacheKey(sessionId: string): string {
   return `session:${sessionId}`;
+}
+
+function isSessionActive(session: SessionEntity): boolean {
+  return session.revokedAt === null && new Date(session.expiresAt) > new Date();
+}
+
+function nextExpiresAt(refreshTtlMs: number): string {
+  return new Date(Date.now() + refreshTtlMs).toISOString();
 }
 
 @Injectable()
@@ -72,10 +84,7 @@ export class AuthService {
       throw RpcErrors.unauthorized('Invalid or expired token');
     }
 
-    const user = await this.usersCall<PublicUser | null>(
-      USERS_PATTERNS.FIND_BY_ID,
-      session.userId,
-    );
+    const user = await this.findUserById(session.userId);
     if (!user) {
       this.logger.warn(
         `Session ${sessionId} refers to a user that no longer exists`,
@@ -91,27 +100,23 @@ export class AuthService {
     const session = await this.sessions.findOneBy({
       refreshTokenHash: hashRefreshToken(dto.refreshToken),
     });
-
-    if (!session || !this.isSessionActive(session)) {
+    if (!session || !isSessionActive(session)) {
       this.logger.warn('Refresh rejected: unknown or inactive session');
       throw RpcErrors.unauthorized('Invalid or expired refresh token');
     }
 
-    const user = await this.usersCall<PublicUser | null>(
-      USERS_PATTERNS.FIND_BY_ID,
-      session.userId,
-    );
+    const user = await this.findUserById(session.userId);
     if (!user) {
       this.logger.warn(`Session ${session.id} refers to a missing user`);
       throw RpcErrors.unauthorized('Invalid or expired refresh token');
     }
 
-    const refreshToken = this.generateRefreshToken();
+    const refreshToken = generateRefreshToken();
     // Compare-and-swap consumes the old token exactly once, even across replicas.
     // Checking revocation here also fences a concurrent logout.
     const patch = {
       refreshTokenHash: hashRefreshToken(refreshToken),
-      expiresAt: this.nextExpiresAt(),
+      expiresAt: nextExpiresAt(this.auth.refreshTtlMs),
     };
     const { affected } = await this.sessions.update(
       {
@@ -125,11 +130,11 @@ export class AuthService {
     if (!affected) {
       throw RpcErrors.unauthorized('Invalid or expired refresh token');
     }
-    Object.assign(session, patch);
+
     await this.cache.del(sessionCacheKey(session.id));
 
     this.logger.log(`Rotated session ${session.id} for user ${user.id}`);
-    return this.toAuthResult(user, session, refreshToken);
+    return this.toAuthResult(user, session.id, refreshToken);
   }
 
   async logout(sessionId: string): Promise<LogoutResult> {
@@ -137,6 +142,7 @@ export class AuthService {
       { id: sessionId, revokedAt: IsNull() },
       { revokedAt: new Date().toISOString() },
     );
+
     if (affected) {
       this.logger.log(`Revoked session ${sessionId}`);
     }
@@ -158,7 +164,12 @@ export class AuthService {
     } else {
       this.logger.debug('No dead sessions to clean up');
     }
+
     return affected ?? 0;
+  }
+
+  private findUserById(userId: string): Promise<PublicUser | null> {
+    return this.usersCall<PublicUser | null>(USERS_PATTERNS.FIND_BY_ID, userId);
   }
 
   private async usersCall<T>(pattern: string, payload: unknown): Promise<T> {
@@ -170,29 +181,18 @@ export class AuthService {
   }
 
   private async openSession(user: PublicUser): Promise<AuthResult> {
-    const refreshToken = this.generateRefreshToken();
-    const session = await this.sessions.save(
-      this.sessions.create({
-        id: randomUUID(),
-        userId: user.id,
-        refreshTokenHash: hashRefreshToken(refreshToken),
-        expiresAt: this.nextExpiresAt(),
-        revokedAt: null,
-      }),
-    );
+    const refreshToken = generateRefreshToken();
+    const newSession = this.sessions.create({
+      id: randomUUID(),
+      userId: user.id,
+      refreshTokenHash: hashRefreshToken(refreshToken),
+      expiresAt: nextExpiresAt(this.auth.refreshTtlMs),
+      revokedAt: null,
+    });
+    const savedSession = await this.sessions.save(newSession);
 
-    this.logger.log(`Opened session ${session.id} for user ${user.id}`);
-    return this.toAuthResult(user, session, refreshToken);
-  }
-
-  private nextExpiresAt(): string {
-    return new Date(Date.now() + this.auth.refreshTtlMs).toISOString();
-  }
-
-  private isSessionActive(session: SessionEntity): boolean {
-    return (
-      session.revokedAt === null && new Date(session.expiresAt) > new Date()
-    );
+    this.logger.log(`Opened session ${savedSession.id} for user ${user.id}`);
+    return this.toAuthResult(user, savedSession.id, refreshToken);
   }
 
   private async loadActiveSession(
@@ -202,31 +202,28 @@ export class AuthService {
 
     const cached = await this.cache.get<SessionEntity>(key);
     if (cached) {
-      return this.isSessionActive(cached) ? cached : null;
+      return isSessionActive(cached) ? cached : null;
     }
 
     const session = await this.sessions.findOneBy({ id: sessionId });
-    if (!session || !this.isSessionActive(session)) {
+    if (!session || !isSessionActive(session)) {
       return null;
     }
 
     await this.cache.set(key, session);
-    return session;
-  }
 
-  private generateRefreshToken(): string {
-    return randomBytes(REFRESH_TOKEN_BYTES).toString('base64url');
+    return session;
   }
 
   private toAuthResult(
     user: PublicUser,
-    session: SessionEntity,
+    sessionId: string,
     refreshToken: string,
   ): AuthResult {
     const payload: JwtPayload = {
       sub: user.id,
       email: user.email,
-      sid: session.id,
+      sid: sessionId,
       role: user.role,
     };
 
