@@ -7,7 +7,6 @@ import {
   vi,
   type Mock,
 } from 'vitest';
-import { CacheService } from '@app/cache';
 import { authConfig, SERVICE_NAMES } from '@app/config';
 import {
   type JwtPayload,
@@ -22,7 +21,6 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { from, of, throwError } from 'rxjs';
 import type { Repository } from 'typeorm';
 
-import { useRedisTestCaches } from '@test/utils/redis';
 import { usePostgresTestDatabase } from '@test/utils/postgresql';
 import source from '../src/data-source.js';
 import { AuthService } from '../src/auth.service.js';
@@ -45,12 +43,10 @@ describe('AuthService', () => {
   ]);
   let sessions: Repository<SessionEntity>;
   let users: { send: Mock };
-  const cache = useRedisTestCaches('auth-service', 'auth');
 
   beforeEach(async () => {
     sessions = database().getRepository(SessionEntity);
     users = { send: vi.fn().mockReturnValue(of(USER)) };
-    const { service: cacheService } = cache('auth');
 
     const config = {
       secret: 'test-jwt-secret',
@@ -74,7 +70,6 @@ describe('AuthService', () => {
         },
         { provide: SERVICE_NAMES.USERS, useValue: users },
         { provide: authConfig.KEY, useValue: config },
-        { provide: CacheService, useValue: cacheService },
       ],
     }).compile();
 
@@ -220,53 +215,22 @@ describe('AuthService', () => {
       await expect(service.verify(sid)).rejects.toThrow(RpcException);
     });
 
-    it('caches the active session so repeated verifies skip the DB lookup', async () => {
-      const { accessToken } = await register();
-      const { sid } = jwtService.verify<JwtPayload>(accessToken);
-      const spy = vi.spyOn(sessions, 'findOneBy');
-
-      await service.verify(sid);
-      await service.verify(sid);
-
-      expect(spy).toHaveBeenCalledTimes(1);
-      await expect(
-        cache('auth').manager.get(`session:${sid}`),
-      ).resolves.toBeDefined();
-    });
-
-    it('rejects a cached session once it is revoked by logout', async () => {
+    it('rejects a session that expired since the last verification', async () => {
       const { accessToken } = await register();
       const { sid } = jwtService.verify<JwtPayload>(accessToken);
 
-      await service.verify(sid);
-      await expect(
-        cache('auth').manager.get(`session:${sid}`),
-      ).resolves.toBeDefined();
+      await expect(service.verify(sid)).resolves.toEqual(USER);
+      await sessions.update(
+        { id: sid },
+        { expiresAt: new Date(Date.now() - 1000).toISOString() },
+      );
+      users.send.mockClear();
 
-      await service.logout(sid);
-
-      await expect(
-        cache('auth').manager.get(`session:${sid}`),
-      ).resolves.toBeUndefined();
-      await expect(service.verify(sid)).rejects.toThrow(RpcException);
+      await expect(service.verify(sid)).rejects.toThrow(
+        'Invalid or expired token',
+      );
+      expect(users.send).not.toHaveBeenCalled();
     });
-  });
-
-  it('rejects a session that expires while cached without looking up the user', async () => {
-    const { accessToken } = await register();
-    const { sid } = jwtService.verify<JwtPayload>(accessToken);
-    await service.verify(sid);
-    const session = await sessions.findOneByOrFail({ id: sid });
-    session.expiresAt = new Date(Date.now() - 1000).toISOString();
-    await cache('auth').manager.set(`session:${sid}`, session);
-    const lookup = vi.spyOn(sessions, 'findOneBy');
-    users.send.mockClear();
-
-    await expect(service.verify(sid)).rejects.toThrow(
-      'Invalid or expired token',
-    );
-    expect(lookup).not.toHaveBeenCalled();
-    expect(users.send).not.toHaveBeenCalled();
   });
 
   describe('refresh', () => {

@@ -31,7 +31,6 @@ import {
   configureTestPostgres,
   startTestPostgres,
 } from '@test/utils/postgresql';
-import { configureTestRedis, startTestRedis } from '@test/utils/redis';
 import { AuthModule } from './../src/auth.module.js';
 
 const HOST = '127.0.0.1';
@@ -42,7 +41,6 @@ interface StoredUser extends PublicUser {
 
 describe('Auth microservice (e2e)', () => {
   let postgres: Awaited<ReturnType<typeof startTestPostgres>> | undefined;
-  let redis: Awaited<ReturnType<typeof startTestRedis>> | undefined;
   let app: INestMicroservice;
   let client: ClientProxy;
   const usersStore = new Map<string, StoredUser>();
@@ -109,8 +107,6 @@ describe('Auth microservice (e2e)', () => {
   beforeAll(async () => {
     postgres = await startTestPostgres('auth_rpc');
     configureTestPostgres('AUTH', postgres);
-    redis = await startTestRedis('auth-rpc');
-    configureTestRedis(redis);
 
     const moduleFixture = await Test.createTestingModule({
       imports: [AuthModule],
@@ -149,7 +145,7 @@ describe('Auth microservice (e2e)', () => {
       }
     } finally {
       vi.unstubAllEnvs();
-      await Promise.all([redis?.container.stop(), postgres?.stop()]);
+      await postgres?.stop();
     }
   });
 
@@ -257,6 +253,10 @@ describe('Auth microservice (e2e)', () => {
     });
 
     const sessionId = decodeSessionId(registered.accessToken);
+    await expect(
+      send<PublicUser>(AUTH_PATTERNS.VERIFY, sessionId),
+    ).resolves.toEqual(registered.user);
+
     const loggedOut = await send<LogoutResult>(AUTH_PATTERNS.LOGOUT, sessionId);
     expect(loggedOut).toEqual({ success: true });
 

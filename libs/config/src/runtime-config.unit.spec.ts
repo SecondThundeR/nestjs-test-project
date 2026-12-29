@@ -50,15 +50,13 @@ it('converts Redis ports and cache TTL overrides to numbers', () => {
     REDIS_PASSWORD: 'fixture',
     PRODUCTS_CACHE_TTL: '1500',
     USERS_CACHE_TTL: undefined,
-    AUTH_CACHE_TTL: '0',
-    ORDERS_CACHE_TTL: '',
+    ORDERS_CACHE_TTL: '0',
   });
   expect(cacheConfig()).toEqual({
     redis: { host: 'cache', port: 6380, password: 'fixture' },
     productsCacheTtl: 1500,
     usersCacheTtl: undefined,
-    authCacheTtl: 0,
-    ordersCacheTtl: undefined,
+    ordersCacheTtl: 0,
   });
 });
 

@@ -1,10 +1,7 @@
-import { AppCacheModule } from '@app/cache';
 import {
   type AuthConfig,
   authConfig,
   buildDatabaseOptions,
-  type CacheConfig,
-  cacheConfig,
   environmentSchema,
   SERVICE_NAMES,
   type ServicesConfig,
@@ -26,16 +23,8 @@ import { authMigrations } from './migrations/index.js';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [authConfig, servicesConfig, cacheConfig],
+      load: [authConfig, servicesConfig],
       validationSchema: environmentSchema,
-    }),
-    AppCacheModule.registerAsync({
-      inject: [cacheConfig.KEY],
-      useFactory: (cache: CacheConfig) => ({
-        namespace: 'auth',
-        ttl: cache.authCacheTtl,
-        redis: cache.redis,
-      }),
     }),
     ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({

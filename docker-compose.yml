@@ -147,15 +147,11 @@ services:
       AUTH_DB_HOST: auth-db
       AUTH_DB_PORT: 5432
       USERS_HOST: users
-      REDIS_HOST: cache
-      REDIS_PORT: 6379
     depends_on:
       auth-db:
         condition: service_healthy
       users:
         condition: service_started
-      cache:
-        condition: service_healthy
 
   products-db:
     image: postgres:19.0-alpine

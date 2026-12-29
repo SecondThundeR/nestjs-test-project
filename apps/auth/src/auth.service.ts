@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
-import { CacheService } from '@app/cache';
 import { type AuthConfig, authConfig, SERVICE_NAMES } from '@app/config';
 import {
   type AuthResult,
@@ -33,10 +32,6 @@ function hashRefreshToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-function sessionCacheKey(sessionId: string): string {
-  return `session:${sessionId}`;
-}
-
 function isSessionActive(session: SessionEntity): boolean {
   return session.revokedAt === null && new Date(session.expiresAt) > new Date();
 }
@@ -57,7 +52,6 @@ export class AuthService {
     private readonly jwtService: JwtService,
     @Inject(authConfig.KEY)
     private readonly auth: AuthConfig,
-    private readonly cache: CacheService,
   ) {}
 
   async register(dto: CreateUserDto): Promise<AuthResult> {
@@ -76,9 +70,14 @@ export class AuthService {
   }
 
   async verify(sessionId: string): Promise<PublicUser> {
-    // JWT guard already verified that passed token is valid
-    // This method only validates if current session is active or not
-    const session = await this.loadActiveSession(sessionId);
+    const session = await this.sessions.findOne({
+      select: { userId: true },
+      where: {
+        id: sessionId,
+        revokedAt: IsNull(),
+        expiresAt: MoreThan(new Date().toISOString()),
+      },
+    });
     if (!session) {
       this.logger.warn(`Session ${sessionId} is not active`);
       throw RpcErrors.unauthorized('Invalid or expired token');
@@ -131,8 +130,6 @@ export class AuthService {
       throw RpcErrors.unauthorized('Invalid or expired refresh token');
     }
 
-    await this.cache.del(sessionCacheKey(session.id));
-
     this.logger.log(`Rotated session ${session.id} for user ${user.id}`);
     return this.toAuthResult(user, session.id, refreshToken);
   }
@@ -146,8 +143,6 @@ export class AuthService {
     if (affected) {
       this.logger.log(`Revoked session ${sessionId}`);
     }
-
-    await this.cache.del(sessionCacheKey(sessionId));
 
     return { success: true };
   }
@@ -193,26 +188,6 @@ export class AuthService {
 
     this.logger.log(`Opened session ${savedSession.id} for user ${user.id}`);
     return this.toAuthResult(user, savedSession.id, refreshToken);
-  }
-
-  private async loadActiveSession(
-    sessionId: string,
-  ): Promise<SessionEntity | null> {
-    const key = sessionCacheKey(sessionId);
-
-    const cached = await this.cache.get<SessionEntity>(key);
-    if (cached) {
-      return isSessionActive(cached) ? cached : null;
-    }
-
-    const session = await this.sessions.findOneBy({ id: sessionId });
-    if (!session || !isSessionActive(session)) {
-      return null;
-    }
-
-    await this.cache.set(key, session);
-
-    return session;
   }
 
   private toAuthResult(

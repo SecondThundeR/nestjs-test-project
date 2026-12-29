@@ -41,7 +41,6 @@ export const environmentSchema = z.object({
   REDIS_PASSWORD: optionalNonEmptyString,
   PRODUCTS_CACHE_TTL: optionalNonNegativeInt,
   USERS_CACHE_TTL: optionalNonNegativeInt,
-  AUTH_CACHE_TTL: optionalNonNegativeInt,
   ORDERS_CACHE_TTL: optionalNonNegativeInt,
 
   PRODUCTS_DB_HOST: optionalNonEmptyString,

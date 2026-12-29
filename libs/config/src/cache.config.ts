@@ -13,7 +13,6 @@ export const cacheConfig = registerAs('cache', () => ({
   },
   productsCacheTtl: optionalNumber(process.env.PRODUCTS_CACHE_TTL),
   usersCacheTtl: optionalNumber(process.env.USERS_CACHE_TTL),
-  authCacheTtl: optionalNumber(process.env.AUTH_CACHE_TTL),
   ordersCacheTtl: optionalNumber(process.env.ORDERS_CACHE_TTL),
 }));
 
