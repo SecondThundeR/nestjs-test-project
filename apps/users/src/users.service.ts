@@ -19,6 +19,11 @@ function userCacheKey(id: string): string {
   return `user:${id}`;
 }
 
+function toPublicUser(user: UserEntity): PublicUser {
+  const { passwordHash: _passwordHash, ...publicUser } = user;
+  return publicUser;
+}
+
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
@@ -34,7 +39,7 @@ export class UsersService {
 
     this.logger.log(`Create attempt for ${email}`);
 
-    if (await this.users.findOneBy({ email })) {
+    if (await this.users.existsBy({ email })) {
       this.logger.warn(`Create rejected: ${email} already exists`);
       throw RpcErrors.conflict(`Email ${dto.email} is already registered`);
     }
@@ -50,7 +55,7 @@ export class UsersService {
     );
 
     this.logger.log(`Created user ${user.id} (${email})`);
-    return this.toPublicUser(user);
+    return toPublicUser(user);
   }
 
   async findByCredentials(
@@ -59,37 +64,35 @@ export class UsersService {
     const email = dto.email.toLowerCase();
 
     this.logger.log(`Trying to check credentials for ${email}`);
-    const user = await this.users.findOneBy({ email });
 
+    const user = await this.users.findOneBy({ email });
     if (!user || !(await verify(user.passwordHash, dto.password))) {
       this.logger.warn(`Failed check credentials for ${email}`);
       throw RpcErrors.unauthorized('Invalid email or password');
     }
 
-    return this.toPublicUser(user);
+    return toPublicUser(user);
   }
 
   async findById(id: string): Promise<PublicUser | null> {
     const key = userCacheKey(id);
+
     const cached = await this.cache.get<PublicUser>(key);
     if (cached) {
       return cached;
     }
 
     this.logger.log(`Trying to get user with ID ${id}`);
+
     const user = await this.users.findOneBy({ id });
     if (!user) {
       this.logger.warn(`User with ID ${id} not found`);
       return null;
     }
 
-    const publicUser = this.toPublicUser(user);
+    const publicUser = toPublicUser(user);
     await this.cache.set(key, publicUser);
-    return publicUser;
-  }
 
-  private toPublicUser(user: UserEntity): PublicUser {
-    const { passwordHash: _passwordHash, ...publicUser } = user;
     return publicUser;
   }
 }

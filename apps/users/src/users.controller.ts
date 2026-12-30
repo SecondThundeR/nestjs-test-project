@@ -16,12 +16,12 @@ export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @MessagePattern(USERS_PATTERNS.CREATE)
-  async create(@Payload({ schema: createUserSchema }) dto: CreateUserDto) {
+  create(@Payload({ schema: createUserSchema }) dto: CreateUserDto) {
     return this.usersService.create(dto);
   }
 
   @MessagePattern(USERS_PATTERNS.VALIDATE_CREDENTIALS)
-  async validateCredentials(
+  validateCredentials(
     @Payload({ schema: validateUserByCredentialsSchema })
     dto: ValidateUserByCredentialsDto,
   ) {
@@ -29,7 +29,7 @@ export class UsersController {
   }
 
   @MessagePattern(USERS_PATTERNS.FIND_BY_ID)
-  async findById(@Payload({ schema: idSchema }) id: string) {
+  findById(@Payload({ schema: idSchema }) id: string) {
     return this.usersService.findById(id);
   }
 }
