@@ -149,6 +149,24 @@ describe('SQL migrations (PostgreSQL)', () => {
     ]);
   });
 
+  it('keeps a fresh users database free of default accounts through admin migrations and rollback', async () => {
+    const database = await createDatabase('users_admin_fresh', usersDataSource);
+    const migrations = Object.values(usersDataSource.options.migrations ?? []);
+    const cleanupIndex = migrations.indexOf(RemoveDefaultAdmin1793361600000);
+    expect(cleanupIndex).toBeGreaterThan(0);
+
+    await runMigrations(database, migrations.slice(0, cleanupIndex));
+    expect(await database.query('SELECT id FROM users')).toEqual([]);
+
+    await runMigrations(database, migrations.slice(0, cleanupIndex + 1));
+    expect(await database.query('SELECT id FROM users')).toEqual([]);
+
+    await database.undoLastMigration();
+    expect(await database.query('SELECT id FROM users')).toEqual([]);
+    await database.undoLastMigration();
+    expect(await database.query('SELECT id FROM users')).toEqual([]);
+  });
+
   it.each([
     ['removes', 'legacy', false],
     ['preserves', 'rotated', true],
