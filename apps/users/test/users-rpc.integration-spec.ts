@@ -16,13 +16,15 @@ import {
 } from '@nestjs/microservices';
 import { Test } from '@nestjs/testing';
 import { firstValueFrom } from 'rxjs';
+import { DataSource } from 'typeorm';
 
 import {
   configureTestPostgres,
   startTestPostgres,
 } from '@test/utils/postgresql';
 import { configureTestRedis, startTestRedis } from '@test/utils/redis';
-import { UsersModule } from './../src/users.module.js';
+import { UserEntity } from '../src/entities/user.entity.js';
+import { UsersModule } from '../src/users.module.js';
 
 const HOST = '127.0.0.1';
 
@@ -76,13 +78,17 @@ describe('Users microservice (e2e)', () => {
     }
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   function send<T>(pattern: string, payload: unknown): Promise<T> {
     return firstValueFrom(client.send<T>(pattern, payload));
   }
 
   it('creates, validates and finds a user over TCP', async () => {
     const created = await send<PublicUser>(USERS_PATTERNS.CREATE, {
-      email: 'jane@example.com',
+      email: 'Jane@Example.COM',
       name: 'Jane',
       password: 'password123',
     });
@@ -91,15 +97,19 @@ describe('Users microservice (e2e)', () => {
       name: 'Jane',
     });
     expect(typeof created.id).toBe('string');
+    expect(typeof created.createdAt).toBe('string');
+    expect(created.updatedAt).toBe(created.createdAt);
     expect(created).not.toHaveProperty('passwordHash');
 
     const validated = await send<PublicUser>(
       USERS_PATTERNS.VALIDATE_CREDENTIALS,
-      { email: 'jane@example.com', password: 'password123' },
+      { email: 'JANE@EXAMPLE.COM', password: 'password123' },
     );
     expect(validated.id).toBe(created.id);
     expect(validated).not.toHaveProperty('passwordHash');
 
+    const users = app.get(DataSource).getRepository(UserEntity);
+    const findOneBy = vi.spyOn(users, 'findOneBy');
     const found = await send<PublicUser>(USERS_PATTERNS.FIND_BY_ID, created.id);
     expect(found.id).toBe(created.id);
     expect(found).not.toHaveProperty('passwordHash');
@@ -108,15 +118,26 @@ describe('Users microservice (e2e)', () => {
     expect(JSON.parse(await redis!.cli('GET', key))).toMatchObject({
       value: found,
     });
+    await expect(
+      send<PublicUser>(USERS_PATTERNS.FIND_BY_ID, created.id),
+    ).resolves.toEqual(found);
+    expect(findOneBy).toHaveBeenCalledExactlyOnceWith({ id: created.id });
   });
 
-  it('returns null for an unknown user id', async () => {
+  it('returns null on repeated lookups for a missing user without caching it', async () => {
+    const users = app.get(DataSource).getRepository(UserEntity);
+    const findOneBy = vi.spyOn(users, 'findOneBy');
     await expect(
       send<PublicUser | null>(USERS_PATTERNS.FIND_BY_ID, 'missing'),
     ).resolves.toBeNull();
+    await expect(
+      send<PublicUser | null>(USERS_PATTERNS.FIND_BY_ID, 'missing'),
+    ).resolves.toBeNull();
+    expect(findOneBy).toHaveBeenCalledTimes(2);
+    expect(await redis!.cli('--scan', '--pattern', '*user:missing')).toBe('');
   });
 
-  it('rejects creating a duplicate email', async () => {
+  it('rejects creating a duplicate email with different casing', async () => {
     await send<PublicUser>(USERS_PATTERNS.CREATE, {
       email: 'dup@example.com',
       name: 'Dup',
@@ -125,7 +146,7 @@ describe('Users microservice (e2e)', () => {
 
     await expect(
       send<PublicUser>(USERS_PATTERNS.CREATE, {
-        email: 'dup@example.com',
+        email: 'DUP@example.com',
         name: 'Dup',
         password: 'password123',
       }),
@@ -143,6 +164,15 @@ describe('Users microservice (e2e)', () => {
       send<PublicUser>(USERS_PATTERNS.VALIDATE_CREDENTIALS, {
         email: 'wrong@example.com',
         password: 'nope',
+      }),
+    ).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  it('rejects validation with an unknown email', async () => {
+    await expect(
+      send<PublicUser>(USERS_PATTERNS.VALIDATE_CREDENTIALS, {
+        email: 'missing@example.com',
+        password: 'password123',
       }),
     ).rejects.toMatchObject({ statusCode: 401 });
   });
