@@ -16,6 +16,22 @@ minimumReleaseAgeExclude:
   - '@nestjs/platform-express@12.7.6 || 12.8.0'
   - '@nestjs/testing@12.7.6 || 12.8.0'
   - tsc-alias@1.9.13
+  - '@rspack/binding-darwin-arm64@2.4.0'
+  - '@rspack/binding-darwin-x64@2.4.0'
+  - '@rspack/binding-linux-arm64-gnu@2.4.0'
+  - '@rspack/binding-linux-arm64-musl@2.4.0'
+  - '@rspack/binding-linux-ppc64-gnu@2.4.0'
+  - '@rspack/binding-linux-riscv64-gnu@2.4.0'
+  - '@rspack/binding-linux-riscv64-musl@2.4.0'
+  - '@rspack/binding-linux-s390x-gnu@2.4.0'
+  - '@rspack/binding-linux-x64-gnu@2.4.0'
+  - '@rspack/binding-linux-x64-musl@2.4.0'
+  - '@rspack/binding-wasm32-wasi@2.4.0'
+  - '@rspack/binding-win32-arm64-msvc@2.4.0'
+  - '@rspack/binding-win32-ia32-msvc@2.4.0'
+  - '@rspack/binding-win32-x64-msvc@2.4.0'
+  - '@rspack/binding@2.4.0'
+  - '@rspack/core@2.4.0'
 
 packageExtensions:
   '@angular-devkit/core@22.3.0':

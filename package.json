@@ -95,7 +95,7 @@
     "@nestjs/cli": "12.1.0",
     "@nestjs/schematics": "12.1.0",
     "@nestjs/testing": "12.8.0",
-    "@rspack/core": "2.3.7",
+    "@rspack/core": "2.4.0",
     "@testcontainers/postgresql": "12.2.4",
     "@types/express": "5.0.6",
     "@types/node": "26.6.12",
