@@ -37,13 +37,13 @@ export class ProductsService {
 
   async reserveStock(input: ReserveStockDto): Promise<{ success: true }> {
     const productIds = await this.stock.reserveStock(input);
-    await Promise.all(productIds.map((id) => this.invalidate(id)));
+    await this.invalidateProducts(productIds);
     return { success: true };
   }
 
   async releaseStock(input: ReleaseStockDto): Promise<{ success: true }> {
     const productIds = await this.stock.releaseStock(input);
-    await Promise.all(productIds.map((id) => this.invalidate(id)));
+    await this.invalidateProducts(productIds);
     return { success: true };
   }
 
@@ -94,7 +94,7 @@ export class ProductsService {
     const saved = await this.products.findOneBy({ id });
     if (!saved) throw RpcErrors.notFound(`Product ${id} not found`);
 
-    await this.invalidate(id);
+    await this.invalidateProducts([id]);
 
     this.logger.log(
       `Updated product ${id} (fields: ${Object.keys(dto).join(', ') || 'none'})`,
@@ -110,13 +110,15 @@ export class ProductsService {
       throw RpcErrors.notFound(`Product ${id} not found`);
     }
 
-    await this.invalidate(id);
+    await this.invalidateProducts([id]);
 
     this.logger.log(`Removed product ${id}`);
     return { id, deleted: true };
   }
 
-  private invalidate(id: string): Promise<void> {
-    return this.cache.del([productCacheKey(id), LIST_CACHE_KEY]);
+  private async invalidateProducts(ids: string[]): Promise<void> {
+    if (ids.length) {
+      await this.cache.del([...ids.map(productCacheKey), LIST_CACHE_KEY]);
+    }
   }
 }
