@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo, Server } from 'node:net';
 import {
   type Product,
@@ -124,6 +125,32 @@ describe('Products microservice (e2e)', () => {
     await expect(
       send<Product>(PRODUCT_PATTERNS.FIND_ONE, 'missing'),
     ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('reserves and releases stock over TCP', async () => {
+    const { id } = await send<Product>(PRODUCT_PATTERNS.CREATE, {
+      name: 'Reservable widget',
+      price: 10,
+      stock: 5,
+    });
+    const reservationId = randomUUID();
+
+    await expect(
+      send(PRODUCT_PATTERNS.RESERVE_STOCK, {
+        reservationId,
+        items: [{ productId: id, quantity: 2 }],
+      }),
+    ).resolves.toEqual({ success: true });
+    await expect(
+      send<Product>(PRODUCT_PATTERNS.FIND_ONE, id),
+    ).resolves.toMatchObject({ stock: 3 });
+
+    await expect(
+      send(PRODUCT_PATTERNS.RELEASE_STOCK, { reservationId }),
+    ).resolves.toEqual({ success: true });
+    await expect(
+      send<Product>(PRODUCT_PATTERNS.FIND_ONE, id),
+    ).resolves.toMatchObject({ stock: 5 });
   });
 
   it('rejects an invalid create payload via the validation pipe', async () => {
