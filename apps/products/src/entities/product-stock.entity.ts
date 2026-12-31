@@ -11,7 +11,7 @@ import {
 import { ProductEntity } from './product.entity.js';
 
 @Entity('product_stock')
-@Check('"available" >= 0')
+@Check('product_stock_available_check', '"available" >= 0')
 export class ProductStockEntity {
   @PrimaryColumn('varchar')
   productId!: string;
@@ -26,6 +26,9 @@ export class ProductStockEntity {
   updatedAt!: Date;
 
   @ManyToOne(() => ProductEntity, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'productId' })
+  @JoinColumn({
+    name: 'productId',
+    foreignKeyConstraintName: 'product_stock_productId_fkey',
+  })
   product!: ProductEntity;
 }
