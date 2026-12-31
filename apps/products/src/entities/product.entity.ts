@@ -1,5 +1,6 @@
 import {
   AfterLoad,
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -12,6 +13,7 @@ import { isoTransformer, numericTransformer } from '@app/config';
 import type { Product } from '@app/domains';
 
 @Entity('products')
+@Check('products_stock_nonnegative', '"stock" >= 0')
 export class ProductEntity implements Product {
   @PrimaryColumn({ type: 'varchar' })
   id!: string;
