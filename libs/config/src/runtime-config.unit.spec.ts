@@ -216,12 +216,12 @@ it('defaults to PayPal Sandbox and derives callbacks from the Gateway port', () 
     clientId: '',
     clientSecret: '',
     currency: 'USD',
-    returnUrl: 'http://localhost:3000/api/orders/payment/return',
-    cancelUrl: 'http://localhost:3000/api/orders/payment/cancel',
+    returnUrl: 'http://localhost:3000/api/v1/orders/payment/return',
+    cancelUrl: 'http://localhost:3000/api/v1/orders/payment/cancel',
   });
   vi.stubEnv('GATEWAY_PORT', '4000');
   expect(paypalConfig().returnUrl).toBe(
-    'http://localhost:4000/api/orders/payment/return',
+    'http://localhost:4000/api/v1/orders/payment/return',
   );
   setEnv({
     PAYPAL_API_URL: 'https://paypal.example.test',

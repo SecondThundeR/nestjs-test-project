@@ -1,7 +1,7 @@
 import { type ConfigType, registerAs } from '@nestjs/config';
 
 export const paypalConfig = registerAs('paypal', () => {
-  const gatewayUrl = `http://localhost:${process.env.GATEWAY_PORT ?? '3000'}/api`;
+  const gatewayUrl = `http://localhost:${process.env.GATEWAY_PORT ?? '3000'}/api/v1`;
 
   return {
     apiUrl: process.env.PAYPAL_API_URL ?? 'https://api-m.sandbox.paypal.com',
