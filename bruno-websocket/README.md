@@ -1,6 +1,6 @@
 # Bruno WebSocket walkthrough
 
-1. Start the backend with `pnpm docker:up`. Use a dedicated development administrator. See [administrator setup](../README.md#авторизация).
+1. Start the backend with `pnpm docker:up --wait`. Use a dedicated development administrator. See [administrator setup](../README.md#авторизация).
 2. In the Bruno desktop app, choose **Open Collection** and select `bruno-websocket`.
 3. Copy `environments/Local.bru` to `environments/Private.bru`, fill in `email` and `password`, and select **Private** in Bruno. Set both `baseUrl` and `wsBaseUrl` if you use a different gateway address. Git ignores `Private.bru`.
 4. Send **01 Login**. Its script saves the access token in a runtime variable.
@@ -16,5 +16,9 @@
 | Cancel order | `order.cancelled` with `data: { "orderId": "..." }` |
 
 Use **Get order** and **Get cart** to inspect the current state. The E2E suite also checks `order.paid` and `order.status-changed` using Kafka fixtures.
+
+Open **02 Watch WebSocket** and **13 Reject unauthenticated WebSocket** in the
+desktop app. For an HTTP-only check in the Collection Runner or CLI, select
+**01 Login** and **03–12** in order.
 
 [Bruno WebSocket collection examples](https://github.com/bruno-collections/web-sockets)
