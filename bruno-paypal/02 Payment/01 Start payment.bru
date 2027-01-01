@@ -15,7 +15,9 @@ headers {
 }
 
 script:post-response {
-  if (res.getStatus() === 201) { bru.setVar("paymentId", res.getBody().paymentId); bru.setVar("approveUrl", res.getBody().approveUrl); }
+  if (res.getStatus() === 201) {
+    bru.setVar("paymentId", res.getBody().paymentId);
+  }
 }
 
 tests {

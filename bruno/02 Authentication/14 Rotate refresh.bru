@@ -25,7 +25,10 @@ script:pre-request {
 }
 
 script:post-response {
-  if (res.getStatus() === 201) { bru.setVar("sessionToken", res.getBody().accessToken); bru.setVar("sessionRefresh", res.getBody().refreshToken); bru.setVar("sessionId", res.getBody().user.id); }
+  if (res.getStatus() === 201) {
+    bru.setVar("sessionToken", res.getBody().accessToken);
+    bru.setVar("sessionRefresh", res.getBody().refreshToken);
+  }
 }
 
 tests {

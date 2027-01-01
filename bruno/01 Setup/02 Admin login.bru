@@ -22,7 +22,10 @@ body:json {
 }
 
 script:post-response {
-  if (res.getStatus() === 201) { bru.setVar("adminToken", res.getBody().accessToken); bru.setVar("adminRefresh", res.getBody().refreshToken); bru.setVar("adminId", res.getBody().user.id); }
+  if (res.getStatus() === 201) {
+    bru.setVar("adminToken", res.getBody().accessToken);
+    bru.setVar("adminRefresh", res.getBody().refreshToken);
+  }
 }
 
 tests {

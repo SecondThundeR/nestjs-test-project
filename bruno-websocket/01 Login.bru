@@ -24,7 +24,6 @@ body:json {
 script:post-response {
   if (res.getStatus() >= 200 && res.getStatus() < 300) {
     bru.setVar("accessToken", res.getBody().accessToken);
-    bru.setVar("refreshToken", res.getBody().refreshToken);
   }
 }
 
@@ -35,5 +34,5 @@ tests {
 }
 
 docs {
-  Captures tokens in runtime variables. Use a local admin account for product creation.
+  Keeps the access token in a runtime variable. Use a local admin account for product creation.
 }
